@@ -1,0 +1,11 @@
+你是一名药理学专家。从以下论文内容中提取**药物作用机制**信息。
+
+论文内容：
+{paper_text}
+
+提取：
+- inhibition_type: 抑制类型（competitive / non-competitive / allosteric / irreversible / 等）
+- binding_mode: 结合模式描述
+- key_interactions: 关键相互作用列表（如"与Asp25形成氢键"）
+
+仅输出JSON格式。

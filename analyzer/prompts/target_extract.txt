@@ -1,0 +1,16 @@
+你是一名结构生物学专家。从以下论文内容中提取**靶点信息**。
+
+论文内容：
+{paper_text}
+
+提取以下信息：
+- name: 靶点名称
+- uniprot_id: UniProt ID（如果有）
+- organism: 物种
+- protein_family: 蛋白家族分类（如 "aspartic_protease" | "serine_protease" | "cysteine_protease" | "kinase" | "gpcr" | "nuclear_receptor" | "ion_channel" | "transporter" | "enzyme" | "epigenetic" | "other"）
+- pdb_id: 主要PDB结构ID（如果有）
+- binding_site: 结合位点描述
+- key_residues: 关键残基列表
+- cofactor: 辅因子（如Zn2+、NADPH等），没有则留空
+
+仅输出JSON格式。

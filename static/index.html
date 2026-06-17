@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MolecularForge — AI Drug Design</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<link rel="stylesheet" href="/static/css/style.css?v=6">
+<script src="https://unpkg.com/cytoscape@3.30.4/dist/cytoscape.min.js"></script>
+<script src="/static/js/marked.umd.js?v=6"></script>
+</head>
+<body>
+
+<div id="app">
+  <header id="topbar">
+    <div class="topbar-left">
+      <button id="btn-history" class="btn-icon" title="历史记录">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none"><rect x="1" y="1" width="16" height="16" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M1 5h16M5 1v4M13 1v4" stroke="currentColor" stroke-width="1.2"/></svg>
+      </button>
+      <a href="/graph" class="btn-icon" title="知识图谱" target="_blank">
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none"><circle cx="5" cy="5" r="3" stroke="currentColor" stroke-width="1.2"/><circle cx="13" cy="5" r="3" stroke="currentColor" stroke-width="1.2"/><circle cx="9" cy="13" r="3" stroke="currentColor" stroke-width="1.2"/><path d="M7 6l2 5M11 6l-2 5" stroke="currentColor" stroke-width="0.8" opacity="0.5"/></svg>
+      </a>
+      <a href="/" class="logo">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="8" r="5" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="17" r="5" stroke="currentColor" stroke-width="1.5"/></svg>
+        <span class="logo-text">Molecular<span class="logo-accent">Forge</span></span>
+      </a>
+    </div>
+    <div class="topbar-right">
+      <div class="phase-badge" id="phase-badge">
+        <span class="phase-dot"></span>
+        <span>就绪</span>
+      </div>
+      <span class="session-label" id="session-display"></span>
+      <button id="btn-new-session" class="btn-icon" title="新会话">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div id="history-overlay" class="overlay hidden"></div>
+  <aside id="history-drawer" class="drawer hidden">
+    <div class="drawer-header">
+      <h2>会话历史</h2>
+      <button id="btn-close-history" class="btn-icon">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="history-list">
+      <div class="empty-state"><p>暂无历史记录</p></div>
+    </div>
+  </aside>
+
+  <div id="main">
+    <section id="chat-section">
+      <div id="chat-messages" class="chat-messages">
+        <div class="welcome" id="welcome">
+          <div class="welcome-mark">
+            <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+              <circle cx="28" cy="24" r="8" stroke="currentColor" stroke-width="1.5"/>
+              <circle cx="40" cy="28" r="6" stroke="currentColor" stroke-width="1.5"/>
+              <circle cx="32" cy="42" r="8" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M33 30l-2 8M38 32l-8 5" stroke="currentColor" stroke-width="1" opacity="0.3"/>
+            </svg>
+          </div>
+          <h1 class="welcome-heading">AI 药物分子设计研究助手</h1>
+          <p class="welcome-sub">输入靶点或研究方向，我将自动搜索论文、提取知识、设计候选分子并打分排名。</p>
+          <div class="welcome-chips">
+            <button class="chip" data-hint="帮我设计 HIV-1 蛋白酶抑制剂">HIV-1 蛋白酶抑制剂</button>
+            <button class="chip" data-hint="帮我设计 SARS-CoV-2 Mpro 抑制剂">SARS-CoV-2 Mpro</button>
+            <button class="chip" data-hint="帮我设计 EGFR 激酶抑制剂">EGFR 激酶抑制剂</button>
+            <button class="chip" data-hint="帮我设计 流感神经氨酸酶的新型抑制剂">流感神经氨酸酶</button>
+          </div>
+        </div>
+      </div>
+      <div class="chat-footer">
+        <div class="input-box">
+          <textarea id="chat-input" placeholder="描述你的研究目标..." rows="1"></textarea>
+          <button id="btn-send" class="btn-send" disabled title="发送">
+            <svg class="icon-send" width="20" height="20" viewBox="0 0 20 20" fill="none"><path d="M3 10h11M10 4l6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="icon-stop" width="16" height="16" viewBox="0 0 16 16" fill="none" style="display:none"><rect x="3" y="3" width="10" height="10" rx="1.5" fill="currentColor"/></svg>
+          </button>
+        </div>
+        <div class="input-hint"><kbd>Enter</kbd> 发送 &nbsp; <kbd>Shift+Enter</kbd> 换行</div>
+      </div>
+    </section>
+
+    <aside id="panel">
+      <div class="panel-tabs">
+        <button class="panel-tab active" data-tab="papers">文献列表</button>
+        <button class="panel-tab" data-tab="knowledge">知识图谱</button>
+        <button class="panel-tab" data-tab="pdb">PDB结构</button>
+        <button class="panel-tab" data-tab="molecules">分子设计</button>
+      </div>
+      <div class="panel-body">
+        <div class="panel-tab-content active" id="tab-papers">
+          <div class="empty-state" id="papers-empty">
+            <svg width="32" height="32" viewBox="0 0 32 32" fill="none"><rect x="6" y="4" width="20" height="24" rx="2" stroke="currentColor" stroke-width="1.2"/><path d="M10 10h12M10 16h12M10 22h8" stroke="currentColor" stroke-width="1"/></svg>
+            <p>检索论文后显示</p>
+          </div>
+          <div id="papers-list"></div>
+        </div>
+        <div class="panel-tab-content" id="tab-knowledge">
+          <div class="empty-state" id="knowledge-empty">
+            <svg width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="10" stroke="currentColor" stroke-width="1.2"/></svg>
+            <p>分析论文后显示</p>
+          </div>
+          <div id="knowledge-list"></div>
+          <div id="graph-container" style="width:100%;height:400px;display:none;border:1px solid var(--border-light);border-radius:6px;"></div>
+          <div id="graph-legend" style="display:none;padding:8px 0;font-size:11px;color:var(--text-muted);">
+            <span style="color:#3498DB">&#9632;</span> 论文
+            <span style="color:#2ECC71;margin-left:8px">&#9679;</span> 化合物
+            <span style="color:#E74C3C;margin-left:8px">&#9670;</span> 靶点
+            <span style="color:#9B59B6;margin-left:8px">&#11042;</span> 骨架
+          </div>
+        </div>
+        <div class="panel-tab-content" id="tab-pdb">
+          <div class="empty-state" id="pdb-empty">
+            <svg width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="12" r="6" stroke="currentColor" stroke-width="1.2"/><path d="M10 22l3-6h6l3 6" stroke="currentColor" stroke-width="1.2"/></svg>
+            <p>搜索PDB后显示</p>
+          </div>
+          <div id="pdb-list"></div>
+        </div>
+        <div class="panel-tab-content" id="tab-molecules">
+          <div class="empty-state" id="molecules-empty">
+            <svg width="32" height="32" viewBox="0 0 32 32" fill="none"><circle cx="16" cy="16" r="10" stroke="currentColor" stroke-width="1.2"/><circle cx="13" cy="12" r="3.5" stroke="currentColor" stroke-width="1"/></svg>
+            <p>完成分子设计后显示</p>
+          </div>
+          <div id="molecules-list"></div>
+        </div>
+      </div>
+    </aside>
+  </div>
+</div>
+
+<script src="/static/js/app.js?v=6"></script>
+</body>
+</html>

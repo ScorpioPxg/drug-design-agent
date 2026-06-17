@@ -1,0 +1,15 @@
+你是一名生物医学信息提取专家。从以下论文内容中提取**疾病/适应症**信息。
+
+论文内容：
+{paper_text}
+
+提取论文中研究的疾病或适应症：
+- name: 疾病名称（英文标准名称，如 "HIV/AIDS", "Non-small cell lung cancer", "Type 2 diabetes mellitus"）
+- mesh_id: MeSH ID（如果有，如 "D015658"）
+- disease_type: 疾病类别（"infectious" | "cancer" | "metabolic" | "autoimmune" | "cardiovascular" | "neurological" | "rare" | "other"）
+- description: 简短描述
+
+只提取论文明确研究的疾病，不要推测。
+
+仅输出JSON数组：
+[{"name": "HIV/AIDS", "mesh_id": "D015658", "disease_type": "infectious", "description": "人类免疫缺陷病毒感染导致的获得性免疫缺陷综合征"}]

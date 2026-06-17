@@ -1,0 +1,15 @@
+你是一名耐药性研究专家。从以下论文内容中提取**耐药性**信息。
+
+论文内容：
+{paper_text}
+
+提取论文中涉及的耐药性信息：
+- name: 耐药性描述（如 "HIV-1 protease inhibitor resistance", "EGFR T790M mutation resistance"）
+- mutation_site: 突变位点（如 "T790M", "D30N", "V82A"）
+- resistance_mechanism: 耐药机制（如 "target mutation", "efflux pump", "metabolic degradation"）
+- description: 详细描述
+
+只提取论文中明确报道的耐药性信息，不要推测。如果没有耐药性相关内容，返回空列表。
+
+仅输出JSON数组：
+[{"name": "HIV-1 protease D30N mutation", "mutation_site": "D30N", "resistance_mechanism": "target mutation", "description": "D30N突变导致对HIV-1蛋白酶抑制剂产生耐药性"}]

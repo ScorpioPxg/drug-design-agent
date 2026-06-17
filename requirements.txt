@@ -1,0 +1,39 @@
+# Web Framework
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
+websockets>=12.0
+
+# LangChain / LangGraph
+langchain>=0.2.0
+langchain-openai>=0.1.0
+langgraph>=0.1.0
+langgraph-checkpoint-sqlite>=1.0.0
+
+# Config
+python-dotenv>=1.0.0
+typing_extensions>=4.8.0
+
+# Paper Crawling
+requests>=2.31.0
+pymupdf>=1.23.0
+
+# Cheminformatics
+rdkit>=2023.09.0
+
+# Data
+pandas>=2.1.0
+numpy<2.0  # 锁定 1.x：DeepPurpose 用的 descriptastorus 与 RDKit 2024.3.4 兼容
+pydantic>=2.5.0
+networkx>=3.2
+
+# LLM
+openai>=1.30.0
+
+# ===== 四层漏斗打分依赖 (已内置模型, 需要 ML 框架) =====
+# ADMET (54MB) + DeepPurpose (9.5MB) 预训练模型已包含在 designer/models/
+# UniMol 1.4GB 模型因体积过大未上传, 需要时按 Uni-Mol 官方文档安装
+torch>=2.0.0
+scikit-learn>=1.3.0
+DeepPurpose>=0.1.5
+deepchem>=2.7.0
+huggingface_hub>=0.20.0  # UniMol 权重自动下载

@@ -1,0 +1,74 @@
+# ===== 不能上传的密钥/敏感文件 =====
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+secrets/
+
+# ===== Python 缓存 =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# ===== 虚拟环境 =====
+env/
+venv/
+ENV/
+.venv/
+
+# ===== 构建产物 =====
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# ===== 运行时生成的目录（不上传） =====
+logs/
+result/
+outputs/
+
+# ===== 日志文件 =====
+*.log
+
+# ===== 临时文件 =====
+*.tmp
+*.bak
+*.cache
+
+# ===== IDE 配置 =====
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# ===== 系统文件 =====
+.DS_Store
+Thumbs.db
+
+# ===== 大型模型权重 (本地保留, 不上传) =====
+# UniMol 预训练权重 (182MB, 超过 GitHub 100MB 单文件限制)
+designer/models/unimol/**/*.pt
+# HuggingFace 缓存目录 (隐藏目录)
+designer/models/unimol/**/.cache/
+
+# ===== 备注 =====
+# 上传：data/db/kb.sqlite（知识图谱）、data/history/history.sqlite（聊天历史）、data/projects/（项目数据）
+# 上传：designer/models/  (ADMET 54MB + DeepPurpose 9.5MB + UniMol 字典 mol.dict.txt)
+# 不上传：designer/models/unimol/**/*.pt  (182MB, 启动时自动从 HuggingFace 下载)
+# 不上传：designer/models/esm2_dti/  (需先训练)
+

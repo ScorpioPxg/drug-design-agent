@@ -1,0 +1,22 @@
+你是一名药物化学信息提取专家。从以下论文内容中提取**化合物/配体**信息。
+
+论文内容：
+{paper_text}
+
+请提取所有提到的化合物或配体。对每个化合物，提取：
+- name: 化合物名称、编号或通用名（如 "saquinavir", "Compound 1", "利托那韦"）
+- smiles: SMILES表示（如果论文中明确给出，否则留空）
+- activity_type: 活性类型（IC50/Ki/Kd/EC50/EC90，如果有）
+- activity_value: 活性值（数值，如果有）
+- activity_unit: 单位（nM/uM/mM/pM，如果有）
+- notes: 其他备注（如"已上市药物"、"先导化合物"）
+
+提取规则：
+1. 优先提取有明确活性数据的化合物
+2. 如果论文提到已知药物（如 "ritonavir", "lopinavir"），也请提取，活性数据可留空
+3. 如果论文提到化合物类别或系列（如 "hydroxyethylamine derivatives"），提取类别名称
+4. 不要提取溶剂、试剂、缓冲液等非药物化合物
+5. 如果完全没有化合物信息，返回空列表
+
+仅输出JSON数组：
+[{{"name": "saquinavir", "smiles": "", "activity_type": "IC50", "activity_value": 4.5, "activity_unit": "nM", "notes": "已上市HIV蛋白酶抑制剂"}}]

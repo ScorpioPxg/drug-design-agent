@@ -1,0 +1,51 @@
+你是一名药物化学信息提取专家。从以下论文内容中**一次性**提取所有相关信息。
+
+论文内容：
+{paper_text}
+
+请提取以下信息，输出一个JSON对象：
+
+1. **target** (靶点信息):
+   - name: 靶点名称（如 "EGFR", "HIV-1 protease", "SARS-CoV-2 Mpro"）
+   - uniprot_id: UniProt ID（如有）
+   - organism: 物种（如 "Homo sapiens", "Human immunodeficiency virus"）
+   - protein_family: 蛋白家族 (kinase/protease/gpcr/enzyme/receptor/other)
+   - pdb_id: PDB结构ID（如有）
+   - key_residues: 关键残基列表
+
+2. **compounds** (化合物列表) - **必须尽量提取，即使没有SMILES**:
+   - name: 化合物名称（如 "gefitinib", "erlotinib", "Compound 1", "喹唑啉衍生物"）
+   - smiles: SMILES表示（如有，否则留空""）
+   - activity_type: 活性类型（IC50/Ki/Kd/EC50/IC90，如有）
+   - activity_value: 活性值（数值，如有）
+   - activity_unit: 单位（nM/uM/mM，如有）
+   - notes: 备注（如 "已上市药物", "先导化合物", "IC50=5.2nM against EGFR"）
+
+   **重要**：如果论文提到了具体的化合物名称（即使是已知药物如gefitinib、erlotinib、saquinavir等），也必须提取。不要因为没有SMILES就跳过。
+
+3. **methods** (研究方法列表):
+   - name: 方法名称（molecular_docking/md_simulation/virtual_screening/synthesis/biological_assay/qsar/pharmacophore/xray_crystallography/nmr/cryo_em/machine_learning等）
+   - category: computational/experimental/both
+
+4. **diseases** (疾病列表):
+   - name: 疾病名称（如 "non-small cell lung cancer", "HIV/AIDS", "COVID-19"）
+   - disease_type: infectious/cancer/metabolic/cardiovascular/neurological/other
+
+5. **mechanism** (作用机制):
+   - inhibition_type: competitive/non-competitive/allosteric/irreversible/covalent
+   - binding_mode: 结合模式描述
+   - key_interactions: 关键相互作用列表
+
+6. **sar_rules** (SAR规则列表):
+   - modification: 结构修饰描述
+   - effect: increase/decrease
+   - magnitude: strong/moderate/weak
+   - target_property: potency/selectivity/solubility/metabolic_stability
+
+7. **resistances** (耐药性列表):
+   - name: 耐药性描述
+   - mutation_site: 突变位点
+   - resistance_mechanism: 耐药机制
+
+仅输出JSON：
+{{"target": {{"name": "...", ...}}, "compounds": [...], "methods": [...], "diseases": [...], "mechanism": {{...}}, "sar_rules": [...], "resistances": [...]}}

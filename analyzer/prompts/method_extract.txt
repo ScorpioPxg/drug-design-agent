@@ -1,0 +1,31 @@
+你是一名计算药物化学专家。从以下论文内容中提取**研究方法/技术**。
+
+论文内容：
+{paper_text}
+
+提取论文中使用的主要研究方法，常见方法包括：
+- molecular_docking: 分子对接
+- md_simulation: 分子动力学模拟
+- qsar: 定量构效关系
+- virtual_screening: 虚拟筛选
+- pharmacophore: 药效团模型
+- de_novo_design: 从头设计
+- admet_prediction: ADMET预测
+- free_energy_perturbation: 自由能微扰
+- machine_learning: 机器学习/AI方法
+- xray_crystallography: X射线晶体学
+- nmr: 核磁共振
+- cryo_em: 冷冻电镜
+- synthesis: 有机合成
+- biological_assay: 生物活性测定
+- structure_activity_relationship: 构效关系分析
+
+对每个方法，提取：
+- name: 方法名称（英文小写下划线格式，如 "molecular_docking"）
+- category: 方法类别（"computational" | "experimental" | "both"）
+- description: 简短描述该方法在论文中的具体应用
+
+只提取论文中明确使用的方法，不要推测。
+
+仅输出JSON数组：
+[{"name": "molecular_docking", "category": "computational", "description": "使用AutoDock Vina对化合物进行分子对接，预测结合模式"}]

@@ -1,0 +1,16 @@
+你是一名专利信息提取专家。从以下论文内容中提取**专利**信息。
+
+论文内容：
+{paper_text}
+
+提取论文中引用或提及的专利：
+- patent_number: 专利号（如 "US20240123456A1", "WO2023123456A1", "EP3456789B1"）
+- title: 专利标题
+- assignee: 专利权人（如 "Pfizer Inc.", "Gilead Sciences"）
+- filing_date: 申请日期（YYYY-MM-DD格式，如果能提取到）
+- grant_date: 授权日期（YYYY-MM-DD格式，如果能提取到）
+
+只提取论文中明确引用的专利，不要推测。如果没有专利信息，返回空列表。
+
+仅输出JSON数组：
+[{"patent_number": "US20240123456A1", "title": "Novel HIV protease inhibitors", "assignee": "Gilead Sciences", "filing_date": "2024-01-15", "grant_date": ""}]

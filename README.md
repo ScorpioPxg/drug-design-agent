@@ -1,0 +1,396 @@
+# Drug Design Agent
+
+[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688.svg)](https://fastapi.tiangolo.com/)
+[![LangGraph](https://img.shields.io/badge/LangGraph-Agent-orange.svg)](https://langchain-ai.github.io/langgraph/)
+[![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek-green.svg)](https://platform.deepseek.com/)
+
+> **药物化学领域的智能 Agent**：基于 LangGraph 的 ReAct Agent，配备 9 个专业工具，可与药物化学家自由对话，按需调用工具完成文献调研、知识图谱查询、SAR 规则分析、PDB 结构检索、新分子设计、四层漏斗打分等任务。
+
+**核心定位**：**对话式 Agent**。
+- 💬 **自由对话**：可以问任何药物化学相关的问题（如查询 SAR 规则、分析时间线、解释化合物机制）
+- 🔧 **工具按需调用**：Agent 自主决策何时调用哪个工具
+- 🚀 **完整工作流自动触发**：当用户提出"设计 xxx 抑制剂"等明确需求时，自动触发 9 步端到端工作流
+
+**设计理念**：模拟资深药物化学家的研究过程——先调研文献、理解领域、总结设计策略，再有理有据地设计分子，最后用 ML 模型科学评估。
+
+---
+
+## 📸 系统截图
+
+### 主界面
+
+![主界面](docs/screenshots/01-home.png)
+
+点击左上角图标可切换 **新对话 / 历史记录 / 知识图谱** 三个视图。
+
+### 9 步工作流执行中
+
+![工作流](docs/screenshots/02-workflow.png)
+
+实时 SSE 流式输出工具调用与执行状态，从论文检索到分子打分全程可视化追踪。
+
+### 知识图谱可视化
+
+![知识图谱](docs/screenshots/03-graph.png)
+
+Cytoscape.js 渲染的论文 - 化合物 - 靶点 - 骨架关系网络，支持时间线 / 深度检索 / 骨架演进 / 跨域关联多种查询模式。
+
+### 新分子设计理由
+
+![设计理由](docs/screenshots/04-design-rationale.png)
+
+每个新分子均附带详细的设计理由，引用具体的 SAR 规则编号、思维链策略和文献证据，确保可解释、可溯源。
+
+### 四层漏斗打分结果
+
+![打分结果](docs/screenshots/05-scoring-result.png)
+
+L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完整分数，按 final_score 排序。
+
+> 📄 **更多内容**：完整深度研究报告（含时间线分析、推理链、PDB 3D 结构分析、SAR 规则详解、可执行建议等）请参见 [完整报告示例](docs/full-report-example.md)。
+
+---
+
+## 目录
+
+- [核心特性](#核心特性)
+- [系统架构](#系统架构)
+- [两种使用模式](#两种使用模式)
+- [9 步标准工作流](#9-步标准工作流)
+- [四层漏斗打分系统](#四层漏斗打分系统)
+- [安装与运行](#安装与运行)
+- [项目结构](#项目结构)
+- [工具 API 参考](#工具-api-参考)
+- [知识图谱 Schema](#知识图谱-schema)
+- [数据安全与可解释性](#数据安全与可解释性)
+
+---
+
+## 核心特性
+
+| 模块 | 功能 |
+|------|------|
+| **🤖 ReAct Agent** | 基于 LangGraph + DeepSeek-V4-Flash，自主决策工具调用，支持多轮对话与上下文记忆 |
+| **🔧 工具集** | 9 个专业工具：论文检索、Tier1+Tier2+Tier3 论文分析、知识图谱查询、PDB 检索、分子设计、四层漏斗打分 |
+| **📚 论文搜索** | PubMed E-utilities API（生物医药/药物化学论文主场），自动去重，增量更新 |
+| **🧠 智能筛选** | LLM 语义排序，Top 5 深度分析，已入图谱论文自动跳过 |
+| **🕸️ 知识图谱** | 13 实体 + 12 关系，支持 FTS5 全文搜索 / 时间线查询 / 骨架演进分析 / 跨域关联 |
+| **🔗 思维链提取** | 从论文中提取药物设计推理链（问题 → 推理 → 答案） |
+| **🧬 PDB 结构搜索** | RCSB GraphQL API，自动获取靶点蛋白序列 + 结合位点关键残基 |
+| **🎯 有理有据设计** | 基于 SAR 规则 + 思维链 + 靶点 3D 结构 + 代表化合物综合设计新分子 |
+| **🏆 四层漏斗打分** | RDKit + DeepPurpose + DeepChem + UniMol 多模型互补评估 |
+| **🌐 Web 可视化** | 实时 SSE 流式输出 + Cytoscape.js 知识图谱可视化 |
+
+---
+
+## 系统架构
+
+本质上是一个**对话式 ReAct Agent**：用户提问 → Agent 思考 → 选择工具 → 执行 → 综合结果 → 回答。
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│              Web 前端 (FastAPI + SSE 流式输出)                    │
+│         自由对话 │ 历史会话 │ 知识图谱可视化                        │
+└─────────────────────────────────┬────────────────────────────────┘
+                                  ▼
+┌──────────────────────────────────────────────────────────────────┐
+│            LangGraph ReAct Agent (DeepSeek-V4-Flash)             │
+│         自主决策何时调用哪个工具，多轮思考 + 工具调用             │
+└─────────────────────────────────┬────────────────────────────────┘
+                                  ▼
+┌──────────────────────────────────────────────────────────────────┐
+│                          工具集 (9 个)                            │
+│  search_papers │ screen_and_analyze │ extract_cot │ search_pdb  │
+│  query_knowledge │ query_knowledge_graph │ export_graph_data    │
+│  design_molecules │ score_molecules_advanced                     │
+└─────────────────────────────────┬────────────────────────────────┘
+                                  ▼
+┌──────────────────────────────────────────────────────────────────┐
+│                          底层数据层                                │
+│   SQLite 知识图谱 │ PubMed │ RCSB PDB │ ML 模型库                │
+└──────────────────────────────────────────────────────────────────┘
+```
+
+### 两种使用模式
+
+**1. 自由对话模式（基础能力）**
+用户可以提任何问题，Agent 按需调用 1-N 个工具：
+- "查询知识图谱中所有 EGFR 相关的 SAR 规则"
+- "时间线上 HIV-1 protease 抑制剂从 2000 年到现在的研究演进"
+- "这个 SMILES `CC(C)CC(N)...` 的 ADMET 安全性如何？"
+- "PDB 中流感神经氨酸酶有哪些高分辨率结构？"
+
+**2. 端到端工作流模式（自动触发）**
+当用户明确提出 **"设计 xxx 靶点的抑制剂"** 时，Agent 自动触发 9 步标准工作流：
+
+---
+
+## 9 步标准工作流
+
+Agent 严格按以下顺序执行，每步等待上一步完成：
+
+| 步骤 | 工具 | 输出 | 关键参数 |
+|------|------|------|---------|
+| 1 | `search_papers` | 论文列表（按相关性排序，带 `in_graph` 标志） | `query` |
+| 2 | `screen_and_analyze` | LLM 排序前 5 篇 + 实体写入图谱 | `papers_json`, `target_description` |
+| 3 | `extract_cot` | 药物设计思维链（问题 → 推理 → 答案） | `paper_ids` |
+| 4 | `query_knowledge` | SAR 规则 + 代表化合物 + 时间线 | `target` |
+| 5 | `export_graph_data` | 前端可视化 JSON | — |
+| 6 | `search_pdb` | **`target_sequence`、`binding_site`** | `target_name` |
+| 7 | `design_molecules` | 新分子 SMILES + 设计理由 | `target`, `sar_rules_json`, `base_smiles`, `target_sequence`, `binding_site` |
+| 8 | `score_molecules_advanced` | 四层漏斗分数 | `smiles_list`, `target_sequence` |
+| 9 | 深度研究报告 | 9 节完整研究报告 | — |
+
+**增量更新机制**：第 1 步返回的 `in_graph=True` 论文在第 2 步自动跳过，避免重复 LLM 调用。
+
+---
+
+## 四层漏斗打分系统
+
+**核心技术亮点**：不是单一模型，而是四层互补打分，每层有明确权重。
+
+| 层级 | 名称 | 方法 | 权重 | 内容 |
+|------|------|------|------|------|
+| **L1** | 分子质量 | RDKit | 0.20 | QED + SA 合成可及性 + Lipinski + MW/logP/TPSA/HBD/HBA + Tanimoto 多样性 |
+| **L2** | 结合亲和力 | **DeepPurpose** | 0.50 | BindingDB 92 万训练样本 CNN-CNN 模型，输入 SMILES + 蛋白序列预测结合强度 |
+| **L3** | ADMET 安全性 | **DeepChem** + RDKit | 0.20 | Tox21 / BBBP / ClinTox / SIDER 4 个模型 + 40+ 毒性 SMARTS 规则 |
+| **L4** | 综合表征 | **UniMol** | 0.10 | UniMol 预训练分子模型的药物相似度 |
+
+**综合分公式**：
+```
+final_score = L1 × 0.20 + L2 × 0.50 + L3 × 0.20 + L4 × 0.10
+```
+
+> ⚠️ L2 结合亲和力**必须**传入 `target_sequence`（来自 `search_pdb`），无序列时 L2 = 0。
+
+---
+
+## 安装与运行
+
+### 环境要求
+
+- Python 3.10+
+- conda（推荐隔离环境）
+- DeepSeek API Key（[申请地址](https://platform.deepseek.com/)）
+
+### 1. 克隆项目
+
+```bash
+git clone https://github.com/ScorpioPxg/drug-design-agent.git
+cd drug-design-agent
+```
+
+### 2. 创建 conda 环境
+
+```bash
+conda create -n drug_design python=3.10 -y
+conda activate drug_design
+pip install -r requirements.txt
+```
+
+### 3. 四层漏斗模型依赖
+
+`designer/models/` 下提供以下预训练模型（部分内置，部分需手动获取）：
+
+| 模型 | 大小 | 仓库内 | 用途 |
+|------|------|--------|------|
+| `admet/*.pkl` | 54MB | ✅ 内置 | DeepChem ADMET 预测 (Tox21/BBBP/ClinTox/SIDER) |
+| `deeppurpose/pretrained_models/model_cnn_cnn_bindingdb/` | 9.5MB | ✅ 内置 | BindingDB CNN-CNN 结合亲和力 |
+| `unimol/.../mol.dict.txt` | 91B | ✅ 内置 | UniMol 词汇表 |
+| `unimol/.../mol_pre_all_h_220816.pt` | 182MB | ❌ **不在 git** | UniMol 分子嵌入预训练权重（>100MB GitHub 限制） |
+
+**UniMol 权重首次调用时会自动下载**
+
+### 4. 配置 API Key
+
+在项目根目录创建 `.env` 文件：
+
+```bash
+DEEPSEEK_API_KEY=sk-your-deepseek-api-key-here
+```
+
+### 5. 启动服务
+
+```bash
+python server.py
+```
+
+浏览器访问 **http://localhost:8765**
+
+### 6. 配置（可选）
+
+所有配置统一在 [`config.py`](config.py) 中，可按需修改：
+
+| 配置项 | 默认值 | 说明 |
+|--------|--------|------|
+| `LLM_CONFIG.model` | `deepseek-v4-flash` | LLM 模型名称 |
+| `SERVER_PORT` | `8765` | Web 服务端口 |
+| `CRAWLER_CONFIG.max_per_source` | `30` | PubMed 单次最大检索数 |
+| `ANALYZER_CONFIG.tier1_threshold` | `6` | Tier1 相关性筛选阈值 |
+| `DESIGNER_CONFIG.num_molecules` | `1000` | 单次分子生成数量 |
+| `DATABASE_PATH` | `data/db/kb.sqlite` | 知识图谱路径 |
+
+### 预置数据
+
+项目自带预填充的知识图谱：
+- `data/db/kb.sqlite`：79 篇真实论文，含化合物、靶点、SAR 规则、活性数据
+- `data/history/history.sqlite`：示例聊天历史
+
+可直接启动后查询，也可清空重新构建。
+
+---
+
+## 项目结构
+
+```
+drug-design-agent/
+├── agent/                          # LangGraph Agent
+│   ├── prompts.py                 # 系统提示词，定义工作流和报告结构
+│   ├── state.py                   # LangGraph State
+│   ├── graph.py                   # ReAct 工作流定义
+│   └── tools.py                   # 9 个核心工具函数
+├── analyzer/                       # 三级论文分析
+│   ├── tier1_abstract.py          # Tier1 摘要相关性筛选
+│   ├── tier2_fulltext.py          # Tier2 全文实体提取（化合物/靶点/SAR/机制）
+│   ├── tier3_cot.py               # Tier3 思维链提取
+│   ├── fulltext_fetcher.py        # PMC PDF 抓取（pymupdf 解析）
+│   ├── schema.py                  # Pydantic 提取 Schema
+│   └── prompts/                   # LLM 提取提示词模板
+├── designer/                       # 分子设计 + 四层漏斗打分（自包含）
+│   ├── advanced_scorer.py         # 高层封装（暴露给 agent）
+│   ├── four_layer_scorer.py       # 核心打分逻辑（MoleculeScorer + L1/L2/L3/L4）
+│   ├── scorer.py                  # 简化版打分器
+│   ├── filters.py                 # 分子过滤规则
+│   ├── scripts/                   # 辅助模块
+│   │   ├── esm2_protein_encoder.py
+│   │   ├── unimol_embedding.py
+│   │   ├── unimol_scorer.py
+│   │   └── ...
+│   └── models/                    # 预训练模型（54+9.5MB 内置，182MB 需手动放）
+│       ├── admet/                 # 4 个 .pkl（tox21/bbbp/clintox/sider）
+│       ├── deeppurpose/pretrained_models/
+│       └── unimol/models--dptech--Uni-Mol-Models/snapshots/.../mol.dict.txt
+├── knowledge/                      # 知识图谱
+│   ├── schema.sql                 # SQLite 完整 Schema
+│   ├── graph_store.py             # CRUD 操作
+│   ├── queries.py                 # 高级查询（时间线/骨架演进/跨域关联）
+│   └── fusion.py                  # 实体去重与融合
+├── core/
+│   ├── papers.py                  # PubMed E-utilities 客户端
+│   └── history_store.py           # 会话历史存储
+├── static/                         # Web 前端（HTML + CSS + JS）
+├── data/
+│   ├── db/kb.sqlite               # 知识图谱数据库（76 篇真实论文）
+│   ├── history/history.sqlite     # 聊天历史
+│   └── projects/                  # 项目数据
+├── docs/                           # 文档
+│   ├── full-report-example.md     # 完整深度研究报告示例
+│   └── screenshots/               # 5 张系统截图
+├── server.py                      # FastAPI 入口
+├── config.py                      # 统一配置
+├── requirements.txt
+└── .env                           # API Key（不上传 GitHub）
+```
+
+---
+
+## 工具 API 参考
+
+### 核心工具
+
+| 工具 | 参数 | 返回 |
+|------|------|------|
+| `search_papers` | `query`, `max_results=30`, `sort_by="relevance"` | 论文列表 + `in_graph` 标志 |
+| `screen_and_analyze` | `target_description`, `papers_json` | `analyzed_paper_ids` + 提取实体 |
+| `extract_cot` | `paper_ids` | 思维链 JSON |
+| `search_pdb` | `target_name` | `best_pdb_id` + `target_sequence` + `binding_site` |
+| `design_molecules` | `target`, `sar_rules_json`, `base_smiles`, `target_sequence`, `binding_site` | 新分子 SMILES + 设计理由 |
+| `score_molecules_advanced` | `smiles_list`, `target`, `target_sequence` | 四层漏斗分数 |
+| `query_knowledge` | `query_type`, `target` | 化合物/SAR/论文/方法/疾病 综合查询 |
+| `query_knowledge_graph` | `query_type` (timeline/deep_search/scaffold_evolution/cross_domain/fts) | 高级图查询 |
+
+### Python API 示例
+
+```python
+import json
+from agent.tools import search_papers, score_molecules_advanced
+
+# 1. 搜索论文
+result = search_papers.invoke({
+    "query": "HIV-1 protease inhibitor",
+    "max_results": 30,
+    "sort_by": "relevance"
+})
+data = json.loads(result)
+print(f"找到 {data['total']} 篇，新增 {data['new_count']} 篇")
+
+# 2. 四层漏斗打分
+score_result = score_molecules_advanced.invoke({
+    "smiles_list": "CC(C)CC(NC(=O)C(Cc1ccccc1)NC(=O)OCc1ccccc1)C(=O)NC1CCCCC1",
+    "target": "HIV-1 protease",
+    "target_sequence": "PQITLWQRPLVTIKIGGQLKEALLDTGADDTVLEEMSLPGRWKPKMIGGIGGFIKVRQYDQILIEICGHKAIGTVLVGPTPVNIIGRNLLTQIGCTLNF"
+})
+scores = json.loads(score_result)
+print(f"最高分: {scores['top_molecules'][0]['final_score']}")
+```
+
+---
+
+## 知识图谱 Schema
+
+**13 种实体**：
+`research_fields` · `papers` · `authors` · `compounds` · `targets` · `scaffolds` · `sar_rules` · `mechanisms` · `methods` · `activities` · `diseases` · `drug_resistances` · `patents`
+
+**12 种关系**：
+`paper_authors` · `paper_targets` · `paper_compounds` · `paper_citations` · `paper_methods` · `paper_diseases` · `compound_scaffolds` · `compound_similarities` · `target_relationships` · `target_diseases` · `compound_diseases` · `resistance_targets` · `resistance_compounds`
+
+支持：FTS5 全文搜索 · 时间线查询 · 骨架演进分析 · 跨域关联挖掘 · 增量去重融合。
+
+---
+
+## 报告结构
+
+Agent 输出的深度研究报告包含 9 节：
+
+1. **研究背景与目标** — 靶点生物学意义 + 核心挑战
+2. **论文检索与时间线演进** — 文献统计 + 研究趋势分析
+3. **靶点蛋白 3D 结构与结构导向分析** — PDB 结构 + 关键残基 + 修饰方向
+4. **核心化合物深度分析** — 活性排名 + Top 3 构效关系
+5. **构效关系（SAR）总结** — 关键修饰策略 + 证据强度
+6. **药物设计策略与推理** — 思维链总结的 2-3 条核心策略
+7. **新分子设计与打分排名** — *核心章节，60% 篇幅*
+8. **可执行建议** — 短期合成候选 + 中长期研究方向
+9. **总结** — 核心建议 + 下一步动作
+
+---
+
+## 数据安全与可解释性
+
+- **LLM 不可编造分数**：所有四层漏斗分数必须来自 `score_molecules_advanced` 真实返回，提示词明确禁止 LLM 估算
+- **设计理由必须可溯源**：每个分子设计需引用具体 SAR 规则编号、思维链策略、文献证据
+- **`in_graph` 透明机制**：用户可清晰知道哪些论文是旧的、哪些新增、哪些被跳过
+- **完整 Schema 开源**：图谱数据可导出、可审计、可外部验证
+- **API Key 隔离**：通过 `.env` 文件管理，不会进入版本控制
+
+---
+
+## 技术栈
+
+- **后端**：FastAPI · LangGraph · LangChain · DeepSeek API · SQLite (FTS5)
+- **化学/生信**：RDKit · DeepPurpose · DeepChem · UniMol · pymupdf
+- **数据源**：PubMed E-utilities · PubMed Central PDF · RCSB PDB GraphQL
+- **前端**：原生 HTML/CSS/JS · Cytoscape.js · Server-Sent Events
+
+---
+
+## 致谢
+
+- [DeepSeek](https://platform.deepseek.com/) — LLM 推理引擎
+- [LangGraph](https://langchain-ai.github.io/langgraph/) — Agent 工作流框架
+- [DeepPurpose](https://github.com/kexinhuang12345/DeepPurpose) — 药靶相互作用预测
+- [DeepChem](https://deepchem.io/) — 分子 ADMET 预测
+- [UniMol](https://github.com/dptech-corp/Uni-Mol) — 分子预训练模型
+- [RDKit](https://www.rdkit.org/) — 化学信息学工具集
+- [PubMed](https://pubmed.ncbi.nlm.nih.gov/) — 生物医药文献数据源

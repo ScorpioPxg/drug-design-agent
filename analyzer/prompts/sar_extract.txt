@@ -1,0 +1,15 @@
+你是一名药物化学SAR分析专家。从以下论文内容中提取**构效关系（SAR）规则**。
+
+论文内容：
+{paper_text}
+
+提取每个明确的SAR发现：
+- scaffold_smiles: 核心骨架的SMILES表示
+- modification: 结构修饰描述（如"在苯环对位引入-Cl"）
+- effect: 活性变化方向（"increase" 或 "decrease"）
+- magnitude: 变化幅度（"strong" / "moderate" / "weak"）
+- target_property: 影响的目标属性（potency / selectivity / solubility / metabolic_stability 等）
+
+只提取论文中明确报道的SAR关系。如果没有明确SAR数据，返回空列表。
+
+仅输出JSON数组格式。
