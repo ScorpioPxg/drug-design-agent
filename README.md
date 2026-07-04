@@ -5,8 +5,11 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688.svg)](https://fastapi.tiangolo.com/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-Agent-orange.svg)](https://langchain-ai.github.io/langgraph/)
 [![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek-green.svg)](https://platform.deepseek.com/)
+[![Local LLM](https://img.shields.io/badge/LLM-Qwen2.5--7B--DPO-purple.svg)](https://www.modelscope.cn/models/Scorpio1314/qwen25-7b-dpo-mol-design)
 
 > **药物化学领域的智能 Agent**：基于 LangGraph 的 ReAct Agent，配备 9 个专业工具，可与药物化学家自由对话，按需调用工具完成文献调研、知识图谱查询、SAR 规则分析、PDB 结构检索、新分子设计、四层漏斗打分等任务。
+>
+> 支持两种 LLM 后端——**DeepSeek API**（默认）与**本地 Qwen2.5-7B 领域垂类模型**（经 DPO 药物设计 CoT 微调，右上角模型选择器一键切换，支持 4bit/8bit/fp16 量化）。详见 [本地垂类模型](#本地垂类模型可选)章节。
 
 **核心定位**：**对话式 Agent**。
 - 💬 **自由对话**：可以问任何药物化学相关的问题（如查询 SAR 规则、分析时间线、解释化合物机制）
@@ -49,6 +52,12 @@ Cytoscape.js 渲染的论文 - 化合物 - 靶点 - 骨架关系网络，支持�
 
 L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完整分数，按 final_score 排序。
 
+### 模型连通性测试
+
+![连通性测试](docs/screenshots/06-connectivity-test.png)
+
+右上角模型选择器切换 DeepSeek / 本地模型（4bit/8bit/fp16）时，自动进行连通性测试，返回正向提示（✓ 连通成功,耗时 Xs）或错误详情（✗）。
+
 > 📄 **更多内容**：完整深度研究报告（含时间线分析、推理链、PDB 3D 结构分析、SAR 规则详解、可执行建议等）请参见 [完整报告示例](docs/full-report-example.md)。
 
 ---
@@ -60,6 +69,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 - [两种使用模式](#两种使用模式)
 - [9 步标准工作流](#9-步标准工作流)
 - [四层漏斗打分系统](#四层漏斗打分系统)
+- [本地垂类模型](#本地垂类模型可选)
 - [安装与运行](#安装与运行)
 - [项目结构](#项目结构)
 - [工具 API 参考](#工具-api-参考)
@@ -72,7 +82,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 
 | 模块 | 功能 |
 |------|------|
-| **🤖 ReAct Agent** | 基于 LangGraph + DeepSeek-V4-Flash，自主决策工具调用，支持多轮对话与上下文记忆 |
+| **🤖 ReAct Agent** | 基于 LangGraph，支持 DeepSeek API 与本地 Qwen2.5-7B DPO 双后端，右上角一键切换，自主决策工具调用 |
 | **🔧 工具集** | 9 个专业工具：论文检索、Tier1+Tier2+Tier3 论文分析、知识图谱查询、PDB 检索、分子设计、四层漏斗打分 |
 | **📚 论文搜索** | PubMed E-utilities API（生物医药/药物化学论文主场），自动去重，增量更新 |
 | **🧠 智能筛选** | LLM 语义排序，Top 5 深度分析，已入图谱论文自动跳过 |
@@ -96,7 +106,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 └─────────────────────────────────┬────────────────────────────────┘
                                   ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│            LangGraph ReAct Agent (DeepSeek-V4-Flash)             │
+│      LangGraph ReAct Agent (DeepSeek / 本地 Qwen2.5-7B DPO)      │
 │         自主决策何时调用哪个工具，多轮思考 + 工具调用             │
 └─────────────────────────────────┬────────────────────────────────┘
                                   ▼
@@ -167,6 +177,62 @@ final_score = L1 × 0.20 + L2 × 0.50 + L3 × 0.20 + L4 × 0.10
 
 ---
 
+## 本地垂类模型（可选）
+
+除 DeepSeek API 外，系统支持**本地 Qwen2.5-7B-Instruct DPO 微调模型**（专为药物设计 CoT 推理微调），通过 Web 界面右上角模型选择器一键切换。
+
+### 双 LLM 后端
+
+| 模式 | 模型 | 优势 | 显存 |
+|------|------|------|------|
+| **DeepSeek API**（默认） | DeepSeek-V4-Flash | 快、tool-calling 强、不占本地算力 | 0（云端） |
+| **本地 4bit** | Qwen2.5-7B DPO（NF4） | 离线、免费、药物设计 CoT 专精 | 模型~4G，跑 agent 需 **12G+** |
+| **本地 8bit** | 同上（int8） | 质量略好 | 需 16G+ |
+| **本地 fp16** | 同上（bf16 不量化） | 质量最佳 | 需 24G+ |
+
+### 模型选择器
+
+Web 界面右上角下拉切换模型，切换时**自动连通性测试**：返回 `✓ 连通成功,耗时 Xs` 或 `✗ 错误详情`，选择记忆到 localStorage。
+
+### 配置
+
+在 `.env` 中配置（参考 [`.env.example`](.env.example)）：
+
+```bash
+LOCAL_MODEL_PATH=<modelscope 下载的本地路径>           # 见下方"权重下载"
+LOCAL_QUANTIZATION=4bit                                  # 4bit / 8bit / fp16
+LOCAL_DEVICE=auto
+LOCAL_MAX_NEW_TOKENS=2048
+```
+
+### 权重下载
+
+模型权重托管在 ModelScope（阿里，国内快，15GB）：https://www.modelscope.cn/models/Scorpio1314/qwen25-7b-dpo-mol-design
+
+```bash
+pip install modelscope
+python -c "from modelscope import snapshot_download; print(snapshot_download('Scorpio1314/qwen25-7b-dpo-mol-design'))"
+```
+
+把输出的本地路径填到 `.env` 的 `LOCAL_MODEL_PATH`。
+
+### 显存需求
+
+| 上下文长度 | 显存（4bit） | 8GB 显卡 |
+|------------|------------|----------|
+| 2k（单轮问答） | ~6 GB | ✅ 流畅 |
+| 8k（单工具） | ~6.5 GB | ✅ 紧张 |
+| 16k（agent 多步） | ~7.5 GB | ⚠️ 易 OOM |
+| 32k（完整 9 步） | ~9-10 GB | ❌ OOM |
+
+> 8GB 显卡建议：本地模型跑短上下文任务（单轮问答/单工具），完整 9 步工作流用 DeepSeek API。12GB+ 显存可跑完整 9 步。
+
+### DPO 训练详情
+
+本地模型基于 Qwen2.5-7B-Instruct，经多轮 DPO 微调（药物设计 CoT 推理 + 分子对接打分反馈）。训练逻辑、数据构造、多轮迭代与效果评估详见 [docs/dpo-training.md](docs/dpo-training.md)。
+
+---
+
 ## 安装与运行
 
 ### 环境要求
@@ -205,10 +271,15 @@ pip install -r requirements.txt
 
 ### 4. 配置 API Key
 
-在项目根目录创建 `.env` 文件：
+在项目根目录创建 `.env` 文件（参考 [`.env.example`](.env.example)）：
 
 ```bash
+# DeepSeek API（默认模式必需）
 DEEPSEEK_API_KEY=sk-your-deepseek-api-key-here
+
+# 本地模型（可选，详见"本地垂类模型"章节）
+LOCAL_MODEL_PATH=<modelscope 下载的本地路径>
+LOCAL_QUANTIZATION=4bit
 ```
 
 ### 5. 启动服务
@@ -378,7 +449,7 @@ Agent 输出的深度研究报告包含 9 节：
 
 ## 技术栈
 
-- **后端**：FastAPI · LangGraph · LangChain · DeepSeek API · SQLite (FTS5)
+- **后端**：FastAPI · LangGraph · LangChain · DeepSeek API · 本地 Qwen2.5-7B DPO（transformers + bitsandbytes）· SQLite (FTS5)
 - **化学/生信**：RDKit · DeepPurpose · DeepChem · UniMol · pymupdf
 - **数据源**：PubMed E-utilities · PubMed Central PDF · RCSB PDB GraphQL
 - **前端**：原生 HTML/CSS/JS · Cytoscape.js · Server-Sent Events
@@ -387,6 +458,9 @@ Agent 输出的深度研究报告包含 9 节：
 
 ## 致谢
 
+- [Qwen](https://github.com/QwenLM/Qwen) — 本地垂类模型基座(Qwen2.5-7B-Instruct,经 12 轮 DPO 药物设计 CoT 微调)
+- [ModelScope](https://www.modelscope.cn) — 模型托管与分发
+- [transformers](https://huggingface.co/docs/transformers) + [bitsandbytes](https://github.com/bitsandbytes-foundation/bitsandbytes) + [TRL](https://huggingface.co/docs/trl) — 本地模型推理与 DPO 训练
 - [DeepSeek](https://platform.deepseek.com/) — LLM 推理引擎
 - [LangGraph](https://langchain-ai.github.io/langgraph/) — Agent 工作流框架
 - [DeepPurpose](https://github.com/kexinhuang12345/DeepPurpose) — 药靶相互作用预测

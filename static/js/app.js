@@ -11,6 +11,7 @@ const S = {
   toolCounter: 0,      // unique key per tool call
   abortController: null,
   knowledgeData: {},   // 累积的知识图谱数据
+  currentModel: localStorage.getItem('mf-model') || 'deepseek',
 };
 
 // ===================== DOM =====================
@@ -31,6 +32,8 @@ const dom = {
   get molList()    { return $('#molecules-list'); },
   get molEmpty()   { return $('#molecules-empty'); },
   get phaseBadge() { return $('#phase-badge'); },
+  get modelSelect() { return $('#model-select'); },
+  get modelStatus() { return $('#model-status'); },
   get sessionDisp(){ return $('#session-display'); },
   get historyList(){ return $('#history-list'); },
 };
@@ -40,6 +43,11 @@ async function init() {
   await newSession();
   bindEvents();
   renderHistoryList();
+  // 初始化模型选择器:回显上次选择 + 测试当前模型
+  if (dom.modelSelect) {
+    dom.modelSelect.value = S.currentModel;
+    testModel(S.currentModel);
+  }
 }
 
 async function newSession(silent) {
@@ -105,12 +113,52 @@ function setPhase(phase) {
   dom.phaseBadge.className = 'phase-badge ' + (cls[phase] || '');
 }
 
+// ===================== Model Selector =====================
+async function testModel(modelVal) {
+  if (!dom.modelStatus) return;
+  const [model, quantization] = modelVal.includes(':') ? modelVal.split(':') : [modelVal, null];
+  dom.modelStatus.textContent = '测试中…';
+  dom.modelStatus.className = 'model-status testing';
+  dom.modelStatus.title = '';
+  try {
+    const r = await fetch('/api/models/test', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({model, quantization}),
+    });
+    const d = await r.json();
+    if (d.success) {
+      dom.modelStatus.textContent = '✓ ' + d.message;
+      dom.modelStatus.className = 'model-status ok';
+      dom.modelStatus.title = d.reply || '';
+    } else {
+      const err = (d.error || '测试失败');
+      dom.modelStatus.textContent = '✗ ' + err.slice(0, 60);
+      dom.modelStatus.className = 'model-status err';
+      dom.modelStatus.title = d.traceback || d.error || '';
+    }
+  } catch(e) {
+    dom.modelStatus.textContent = '✗ 连接失败';
+    dom.modelStatus.className = 'model-status err';
+    dom.modelStatus.title = e.message;
+  }
+}
+
 // ===================== Events =====================
 function bindEvents() {
   $('#btn-new-session').addEventListener('click', () => newSession());
   $('#btn-history').addEventListener('click', toggleHistory);
   $('#btn-close-history').addEventListener('click', closeHistory);
   $('#history-overlay').addEventListener('click', closeHistory);
+
+  // 模型选择:切换时持久化 + 测试
+  if (dom.modelSelect) {
+    dom.modelSelect.addEventListener('change', (e) => {
+      S.currentModel = e.target.value;
+      localStorage.setItem('mf-model', S.currentModel);
+      testModel(S.currentModel);
+    });
+  }
 
   dom.sendBtn.addEventListener('click', () => {
     if (S.running) stop(); else send();
@@ -602,7 +650,7 @@ async function send() {
     const resp = await fetch(`/api/chat/${S.sessionId}`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({message: msg}),
+      body: JSON.stringify({message: msg, model: S.currentModel}),
       signal: S.abortController.signal,
     });
 

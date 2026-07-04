@@ -111,12 +111,18 @@ async def chat(session_id: str, request: Request):
 
     body = await request.json()
     user_message = body.get("message", "")
+    # 模型选择: "deepseek" 或 "local:4bit" / "local:8bit" / "local:fp16"
+    model_val = body.get("model", "deepseek")
+    if ":" in model_val:
+        backend, quantization = model_val.split(":", 1)
+    else:
+        backend, quantization = model_val, None
 
     async def event_stream():
         from agent.graph import create_agent
         from langchain_core.messages import HumanMessage
 
-        agent = create_agent()
+        agent = create_agent(backend=backend, quantization=quantization)
         config_dict = {
             "configurable": {"thread_id": session_id},
             "recursion_limit": 50,  # 增加递归限制
@@ -311,6 +317,36 @@ async def stop_chat(session_id: str):
         cancel_evt.set()
         return {"status": "stopped"}
     return {"status": "no_running_task"}
+
+
+# ========== 模型选择与测试 ==========
+
+@app.post("/api/models/test")
+async def test_model(request: Request):
+    """测试指定模型能否正常加载+推理,返回正向提示或错误"""
+    body = await request.json()
+    model_val = body.get("model", "deepseek")
+    if ":" in model_val:
+        backend, quantization = model_val.split(":", 1)
+    else:
+        backend, quantization = model_val, "4bit"
+    return await asyncio.to_thread(_do_test_model, backend, quantization)
+
+
+def _do_test_model(backend: str, quantization: str):
+    """同步执行模型测试(在线程池跑,避免阻塞事件循环)"""
+    import time, traceback
+    try:
+        from agent.graph import get_llm
+        t0 = time.time()
+        llm = get_llm(backend, quantization)
+        resp = llm.invoke("回复OK两个字")
+        elapsed = time.time() - t0
+        reply = resp.content if hasattr(resp, "content") else str(resp)
+        label = "DeepSeek API" if backend == "deepseek" else f"本地模型({quantization})"
+        return {"success": True, "message": f"{label} 连通成功,耗时 {elapsed:.1f}s", "reply": str(reply).strip()[:80]}
+    except Exception as e:
+        return {"success": False, "error": str(e), "traceback": traceback.format_exc()[-800:]}
 
 
 async def _notify_tools(session_id: str, data: dict):

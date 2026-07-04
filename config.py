@@ -22,9 +22,10 @@ if env_file.exists():
 DEEPSEEK_API_KEY = os.environ.get("DEEPSEEK_API_KEY")
 
 if not DEEPSEEK_API_KEY:
-    raise RuntimeError(
-        "未找到 DEEPSEEK_API_KEY！\n"
-        "请在 .env 文件中填写: DEEPSEEK_API_KEY=sk-your-key-here"
+    print(
+        "⚠️ 未设置 DEEPSEEK_API_KEY。\n"
+        "   若使用 DeepSeek API 模式,请在 .env 文件中填写: DEEPSEEK_API_KEY=sk-your-key-here\n"
+        "   若仅使用本地垂类模型,可忽略此提示。"
     )
 
 # ──────────────────────────────────────────────────────

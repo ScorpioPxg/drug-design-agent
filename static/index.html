@@ -31,6 +31,15 @@
       </a>
     </div>
     <div class="topbar-right">
+      <div class="model-selector" id="model-selector">
+        <select id="model-select" title="选择模型">
+          <option value="deepseek">DeepSeek API</option>
+          <option value="local:4bit">本地 4bit</option>
+          <option value="local:8bit">本地 8bit</option>
+          <option value="local:fp16">本地 fp16</option>
+        </select>
+        <span class="model-status" id="model-status">测试中…</span>
+      </div>
       <div class="phase-badge" id="phase-badge">
         <span class="phase-dot"></span>
         <span>就绪</span>

@@ -100,6 +100,27 @@ body {
   color: var(--text-muted); letter-spacing: 0.04em;
 }
 
+/* 模型选择器 */
+.model-selector {
+  display: flex; align-items: center; gap: 6px;
+  padding: 3px 10px 3px 6px; border-radius: 20px;
+  background: var(--bg); border: 1px solid var(--border);
+}
+#model-select {
+  font-family: var(--font-mono); font-size: 12px; font-weight: 500;
+  color: var(--text-secondary); background: transparent;
+  border: none; outline: none; cursor: pointer; padding: 4px 6px; border-radius: 14px;
+}
+#model-select:hover { color: var(--accent); }
+.model-status {
+  font-family: var(--font-mono); font-size: 11px;
+  max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 3px 8px; border-radius: 12px;
+}
+.model-status.testing { color: var(--text-muted); background: var(--border-light); }
+.model-status.ok { color: var(--green); background: var(--green-light); }
+.model-status.err { color: var(--red); background: var(--red-light); cursor: help; }
+
 .btn-icon {
   width: 34px; height: 34px;
   border: 1px solid var(--border); border-radius: var(--radius);

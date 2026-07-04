@@ -29,6 +29,13 @@ networkx>=3.2
 # LLM
 openai>=1.30.0
 
+# 本地模型推理(Qwen2.5-7B DPO,支持 4bit/8bit/fp16 量化)
+# 仅在使用本地垂类模型时需要;DeepSeek API 模式可不装
+transformers>=4.46.0
+bitsandbytes>=0.43.1
+accelerate>=0.30.0
+langchain-huggingface>=1.0.0
+
 # ===== 四层漏斗打分依赖 (已内置模型, 需要 ML 框架) =====
 # ADMET (54MB) + DeepPurpose (9.5MB) 预训练模型已包含在 designer/models/
 # UniMol 1.4GB 模型因体积过大未上传, 需要时按 Uni-Mol 官方文档安装
