@@ -36,6 +36,7 @@ const dom = {
   get modelStatus() { return $('#model-status'); },
   get sessionDisp(){ return $('#session-display'); },
   get historyList(){ return $('#history-list'); },
+  get profileList(){ return $('#profile-list'); },
 };
 
 // ===================== Init =====================
@@ -150,6 +151,14 @@ function bindEvents() {
   $('#btn-history').addEventListener('click', toggleHistory);
   $('#btn-close-history').addEventListener('click', closeHistory);
   $('#history-overlay').addEventListener('click', closeHistory);
+
+  // 用户画像 drawer
+  $('#btn-profile').addEventListener('click', toggleProfile);
+  $('#btn-close-profile').addEventListener('click', closeProfile);
+  $('#profile-overlay').addEventListener('click', closeProfile);
+  $('#btn-profile-add').addEventListener('click', () => addProfileRow('', ''));
+  $('#btn-profile-save').addEventListener('click', saveProfile);
+  $('#btn-profile-reset').addEventListener('click', loadProfile);
 
   // 模型选择:切换时持久化 + 测试
   if (dom.modelSelect) {
@@ -313,6 +322,83 @@ function closeHistory() {
   $('#history-overlay').classList.add('hidden');
 }
 
+// ===================== 用户画像 =====================
+function toggleProfile() {
+  const drawer = $('#profile-drawer');
+  const overlay = $('#profile-overlay');
+  const isOpen = !drawer.classList.contains('hidden');
+  if (isOpen) { closeProfile(); } else {
+    loadProfile();
+    drawer.classList.remove('hidden');
+    overlay.classList.remove('hidden');
+  }
+}
+
+function closeProfile() {
+  $('#profile-drawer').classList.add('hidden');
+  $('#profile-overlay').classList.add('hidden');
+}
+
+async function loadProfile() {
+  try {
+    const resp = await fetch('/api/profile');
+    const data = await resp.json();
+    dom.profileList.innerHTML = '';
+    const profile = data.profile || {};
+    const keys = Object.keys(profile);
+    if (keys.length === 0) {
+      addProfileRow('', '');
+    } else {
+      keys.forEach(k => {
+        const v = profile[k];
+        const vs = Array.isArray(v) ? v.join(', ') : String(v);
+        addProfileRow(k, vs);
+      });
+    }
+  } catch(e) {
+    dom.profileList.innerHTML = '<div class="empty-state"><p>加载失败</p></div>';
+  }
+}
+
+function addProfileRow(key, value) {
+  const row = document.createElement('div');
+  row.className = 'profile-row';
+  row.innerHTML = `
+    <input class="profile-key" placeholder="字段名(如 name)" value="${esc(key)}">
+    <input class="profile-value" placeholder="值(多个用逗号分隔)" value="${esc(value)}">
+    <button class="profile-row-del" title="删除">&times;</button>`;
+  row.querySelector('.profile-row-del').addEventListener('click', () => row.remove());
+  dom.profileList.appendChild(row);
+}
+
+function collectProfile() {
+  const profile = {};
+  dom.profileList.querySelectorAll('.profile-row').forEach(row => {
+    const k = row.querySelector('.profile-key').value.trim();
+    if (!k) return;
+    let v = row.querySelector('.profile-value').value.trim();
+    if (v.includes(',')) {
+      v = v.split(',').map(s => s.trim()).filter(s => s);
+    }
+    profile[k] = v;
+  });
+  return profile;
+}
+
+async function saveProfile() {
+  const profile = collectProfile();
+  try {
+    await fetch('/api/profile', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({profile}),
+    });
+    closeProfile();
+  } catch(e) {
+    console.error('Save profile failed:', e);
+  }
+}
+
 function formatTime(ts) {
   const d = new Date(ts);
   const now = new Date();
@@ -404,11 +490,6 @@ function renderMD(text) {
 
   // 预清洗
   s = _mdPreprocess(s);
-
-  // 调试日志
-  if (s.length > 50) {
-    console.log('[renderMD] 输入:', JSON.stringify(s));
-  }
 
   if (!_ensureMarked()) {
     // marked.js 未加载，回退到 esc + 换行转 <br>
@@ -640,6 +721,7 @@ async function send() {
 
   appendMsgEl('user', msg);
   S.msgSequence.push({ type: 'user', content: msg });
+  console.log('[YOU] 输入:', msg);
 
   // Track AI text segments for history (interleaved with tools)
   const aiSegments = [];

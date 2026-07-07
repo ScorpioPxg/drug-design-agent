@@ -75,3 +75,18 @@ DESIGNER_CONFIG = {
 # 数据库路径
 # ──────────────────────────────────────────────────────
 DATABASE_PATH = str(ROOT_DIR / "data" / "db" / "kb.sqlite")
+
+# ──────────────────────────────────────────────────────
+# 记忆系统配置
+# ──────────────────────────────────────────────────────
+# checkpoint_db: AsyncSqliteSaver 持久化路径(会话内记忆 + 工作流状态)
+# profile_db:   ProfileStore 持久化路径(跨会话用户事实)
+# user_id:      用户标识(单机工具默认 default;多用户时从登录态注入)
+# enable_fact_extraction: 是否在每轮对话后异步提取用户事实写入画像
+MEMORY_CONFIG = {
+    "checkpoint_db": str(ROOT_DIR / "data" / "memory" / "checkpoints.sqlite"),
+    "profile_db": str(ROOT_DIR / "data" / "memory" / "profiles.sqlite"),
+    "user_id": os.environ.get("DRUG_AGENT_USER_ID", "default"),
+    "enable_fact_extraction": True,
+    "extraction_temperature": 0.1,
+}

@@ -40,6 +40,8 @@ wheels/
 logs/
 result/
 outputs/
+# 记忆系统运行时数据（会话检查点 + 用户画像，含隐私；目录由代码首次启动时自动创建）
+data/memory/
 
 # ===== 日志文件 =====
 *.log
@@ -70,6 +72,7 @@ designer/models/unimol/**/.cache/
 # ===== 备注 =====
 # 上传：data/db/kb.sqlite（知识图谱）、data/history/history.sqlite（聊天历史）、data/projects/（项目数据）
 # 上传：designer/models/  (ADMET 54MB + DeepPurpose 9.5MB + UniMol 字典 mol.dict.txt)
+# 不上传：data/memory/  (会话检查点 + 用户画像，运行时生成，含隐私；目录由代码自动创建)
 # 不上传：designer/models/unimol/**/*.pt  (182MB, 启动时自动从 HuggingFace 下载)
 # 不上传：designer/models/esm2_dti/  (需先训练)
 

@@ -169,21 +169,6 @@ chosen/rejected 都是**完整 CoT 响应**(分子前置 + 推理后置)。
 
 ---
 
-## 提示词设计(4 步 CoT)
-
-`algorithm/PromptTemplate.py` 的 `CoTDesignPromptCN`(config 启用)。
-
-### 4 步推理结构
-
-| Step | 内容 |
-|------|------|
-| 1 | 机制(活性口袋关键残基) |
-| 2 | 药效团 & 骨架 |
-| 3 | 选择性 & 取代基 |
-| 4 | ADMET |
-
-每步以 `<candidate>SMILES</candidate>` 结尾。
-
 ### 输出格式(关键)
 
 **先输出分子,再给推理**:
@@ -234,7 +219,6 @@ chosen/rejected 都是**完整 CoT 响应**(分子前置 + 推理后置)。
 
 ### 进化评估提升(Gen0 → Gen23,12 轮 DPO 后)
 
-从 `tmp/cot_results/deepseek/results/docking_qed_sa_cot_dpp4_42_07031215.json`:
 
 | 指标 | Gen0(首轮 DPO 前) | Gen23(12 轮 DPO 后) | 提升 |
 |------|---------------------|----------------------|------|
@@ -251,12 +235,6 @@ chosen/rejected 都是**完整 CoT 响应**(分子前置 + 推理后置)。
 - Validity(分子有效率)0.65-0.73
 - hypervolume(多目标优化核心指标)提升 37.8%,top 分子 auc 提升 21 倍,证明 DPO 微调使模型显著更擅长生成高分分子
 
-### 对比 base
-
-仓库内无"纯 base Qwen 单独跑 MOO"的对照实验。间接证据:
-- DPO 数据中 chosen 响应产出分子总分 ~2.3-2.4,rejected 响应(基线/低质输出)总分 = 0.0
-- MOO 进化曲线上首轮 DPO 前(Gen0)到 12 轮后(Gen23)的累积提升
-
 ---
 
 ## 总结
@@ -264,10 +242,9 @@ chosen/rejected 都是**完整 CoT 响应**(分子前置 + 推理后置)。
 本地垂类模型通过 **"进化生成 → 对接打分 → CoT 偏好对 → 链式 DPO"** 闭环,12 轮迭代微调 Qwen2.5-7B-Instruct,使其学会药物设计的高分推理链。关键设计:
 
 1. **CoT 偏好对**(非纯分子):DPO 学推理过程,可解释、可迁移
-2. **独立 4-bit ref 模型**:修复 reward=0 bug,保证偏好信号正确
-3. **链式迭代 + ref 锚定**:逐轮提升,不偏离原始能力
-4. **同靶点 + Tanimoto 配对**:增数据质量与多样性
-5. **经验注入**:DeepSeek 总结规律,引导 de novo 设计方向
+2. **链式迭代 + ref 锚定**:逐轮提升,不偏离原始能力
+3. **同靶点 + Tanimoto 配对**:增数据质量与多样性
+4. **经验注入**:DeepSeek 总结规律,引导 de novo 设计方向
 
 效果:hypervolume +37.8%,top1 auc 21×,证明微调有效。
 

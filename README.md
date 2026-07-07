@@ -58,6 +58,18 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 
 右上角模型选择器切换 DeepSeek / 本地模型（4bit/8bit/fp16）时，自动进行连通性测试，返回正向提示（✓ 连通成功,耗时 Xs）或错误详情（✗）。
 
+### 用户画像编辑
+
+![用户画像](docs/screenshots/07-profile.png)
+
+点击左上角用户画像图标，可**自定义编辑**跨会话记忆的键值对（如姓名、研究方向、所属机构等），保存后即时生效。
+
+### 跨会话记忆测试
+
+![记忆测试](docs/screenshots/08-memory-test.png)
+
+直接问"我是谁"，Agent 从用户画像中读取姓名与研究领域并准确回答。
+
 > 📄 **更多内容**：完整深度研究报告（含时间线分析、推理链、PDB 3D 结构分析、SAR 规则详解、可执行建议等）请参见 [完整报告示例](docs/full-report-example.md)。
 
 ---
@@ -70,6 +82,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 - [9 步标准工作流](#9-步标准工作流)
 - [四层漏斗打分系统](#四层漏斗打分系统)
 - [本地垂类模型](#本地垂类模型可选)
+- [记忆系统（双层架构）](#记忆系统双层架构)
 - [安装与运行](#安装与运行)
 - [项目结构](#项目结构)
 - [工具 API 参考](#工具-api-参考)
@@ -91,6 +104,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 | **🧬 PDB 结构搜索** | RCSB GraphQL API，自动获取靶点蛋白序列 + 结合位点关键残基 |
 | **🎯 有理有据设计** | 基于 SAR 规则 + 思维链 + 靶点 3D 结构 + 代表化合物综合设计新分子 |
 | **🏆 四层漏斗打分** | RDKit + DeepPurpose + DeepChem + UniMol 多模型互补评估 |
+| **🧠 双层记忆** | 会话内 AsyncSqliteSaver 检查点 + 跨会话 ProfileStore 用户画像，服务重启不丢失 |
 | **🌐 Web 可视化** | 实时 SSE 流式输出 + Cytoscape.js 知识图谱可视化 |
 
 ---
@@ -233,6 +247,25 @@ python -c "from modelscope import snapshot_download; print(snapshot_download('Sc
 
 ---
 
+## 记忆系统（双层架构）
+
+为了让 Agent 既记得"这次对话里说过什么"，又记得"这个用户是谁、关心什么"，系统设计了**双层记忆**，二者职责分离、持久化介质不同：
+
+### Layer 1：会话内记忆（检查点）
+
+- 基于 `AsyncSqliteSaver` 检查点，按会话（`thread_id`）隔离，记录完整的消息与工具调用中间状态。
+- **服务重启不丢失**：进程退出后再启动，仍能读回历史消息，Agent 可无缝接续上次未完成的工作流。
+
+### Layer 2：跨会话记忆（用户画像）
+
+- [`core/memory.py`](core/memory.py) 的 `ProfileStore` 持久化用户画像，支持增量合并。
+- **自动蒸馏**：每轮对话结束后，自动用 LLM 从对话中提取稳定事实（姓名 / 研究方向 / 偏好等），增量合并进画像。
+- **手动编辑**：Web 界面右上角用户画像图标打开抽屉，可自由增删改键值对，保存即生效（`GET/POST/DELETE /api/profile`）。
+- **注入方式**：画像经护栏文本注入系统提示词（明确标注为背景信息、非任务指令），每个会话共享，避免被误当命令执行。
+
+
+---
+
 ## 安装与运行
 
 ### 环境要求
@@ -350,15 +383,17 @@ drug-design-agent/
 │   └── fusion.py                  # 实体去重与融合
 ├── core/
 │   ├── papers.py                  # PubMed E-utilities 客户端
+│   ├── memory.py                  # 双层记忆：ProfileStore + 事实蒸馏 + 动态 prompt
 │   └── history_store.py           # 会话历史存储
 ├── static/                         # Web 前端（HTML + CSS + JS）
 ├── data/
 │   ├── db/kb.sqlite               # 知识图谱数据库（76 篇真实论文）
 │   ├── history/history.sqlite     # 聊天历史
+│   ├── memory/                    # 双层记忆持久化（checkpoints.sqlite + profiles.sqlite）
 │   └── projects/                  # 项目数据
 ├── docs/                           # 文档
 │   ├── full-report-example.md     # 完整深度研究报告示例
-│   └── screenshots/               # 5 张系统截图
+│   └── screenshots/               # 8 张系统截图
 ├── server.py                      # FastAPI 入口
 ├── config.py                      # 统一配置
 ├── requirements.txt
@@ -443,6 +478,7 @@ Agent 输出的深度研究报告包含 9 节：
 - **设计理由必须可溯源**：每个分子设计需引用具体 SAR 规则编号、思维链策略、文献证据
 - **`in_graph` 透明机制**：用户可清晰知道哪些论文是旧的、哪些新增、哪些被跳过
 - **完整 Schema 开源**：图谱数据可导出、可审计、可外部验证
+- **本地模型数据不外发**：切换到本地 Qwen2.5-7B DPO 后端时，对话与分子数据全程在本机 GPU 推理，不外发云端，适合未公开化合物等敏感场景（DeepSeek API 模式则会将请求发往云端）
 - **API Key 隔离**：通过 `.env` 文件管理，不会进入版本控制
 
 ---

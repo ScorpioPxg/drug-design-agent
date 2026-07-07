@@ -734,6 +734,53 @@ body {
 }
 .history-item-delete:hover { color: var(--red); background: var(--red-light); }
 
+/* ===== 用户画像 ===== */
+.profile-hint {
+  font-size: 12px; color: var(--text-muted);
+  line-height: 1.5; margin-bottom: 12px;
+}
+.profile-row {
+  display: flex; gap: 6px; margin-bottom: 8px; align-items: center;
+}
+.profile-key, .profile-value {
+  border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 6px 8px; font-size: 13px; background: var(--surface);
+  color: inherit; outline: none; font-family: inherit;
+}
+.profile-key { width: 38%; flex-shrink: 0; }
+.profile-value { flex: 1; }
+.profile-key:focus, .profile-value:focus { border-color: var(--accent); }
+.profile-row-del {
+  width: 26px; height: 26px; flex-shrink: 0;
+  border: none; border-radius: 4px; background: transparent;
+  color: var(--text-muted); cursor: pointer; font-size: 16px;
+  display: flex; align-items: center; justify-content: center;
+}
+.profile-row-del:hover { color: var(--red); background: var(--red-light); }
+.profile-add-btn {
+  width: 100%; padding: 8px; margin: 4px 0 12px;
+  border: 1px dashed var(--border); border-radius: var(--radius);
+  background: transparent; color: var(--text-muted); cursor: pointer;
+  font-size: 13px; transition: all var(--transition);
+}
+.profile-add-btn:hover { color: var(--accent); border-color: var(--accent); }
+.profile-actions {
+  display: flex; gap: 8px; justify-content: flex-end;
+  margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+}
+.btn-primary, .btn-secondary {
+  padding: 7px 16px; border-radius: var(--radius); cursor: pointer;
+  font-size: 13px; border: 1px solid transparent; transition: all var(--transition);
+}
+.btn-primary {
+  background: var(--accent); color: #fff; border-color: var(--accent);
+}
+.btn-primary:hover { opacity: 0.9; }
+.btn-secondary {
+  background: transparent; color: var(--text-muted); border-color: var(--border);
+}
+.btn-secondary:hover { color: var(--text); }
+
 /* ===== Knowledge Graph ===== */
 #graph-container {
   background: var(--surface);

@@ -38,9 +38,26 @@ async def lifespan(app: FastAPI):
     app.state.sessions = {}
     app.state.tool_subscribers = {}
     app.state.cancel_events = {}  # 终止信号: session_id → asyncio.Event
+    app.state.bg_tasks = set()    # 后台任务引用持有(记忆提取等),防 GC
     os.makedirs(ROOT_DIR / "data" / "projects", exist_ok=True)
     os.makedirs(ROOT_DIR / "data" / "db", exist_ok=True)
-    yield
+
+    # ===== 记忆系统初始化 =====
+    from config import MEMORY_CONFIG
+    from core.memory import ProfileStore
+    from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+
+    os.makedirs(Path(MEMORY_CONFIG["checkpoint_db"]).parent, exist_ok=True)
+    app.state.profile_store = ProfileStore(MEMORY_CONFIG["profile_db"])
+    app.state.user_id = MEMORY_CONFIG["user_id"]
+    app.state.enable_fact_extraction = MEMORY_CONFIG["enable_fact_extraction"]
+    app.state.agent_cache = {}  # (backend, quantization) -> agent 单例
+
+    # AsyncSqliteSaver 单例:生命周期绑定到 lifespan,退出自动关闭
+    async with AsyncSqliteSaver.from_conn_string(MEMORY_CONFIG["checkpoint_db"]) as saver:
+        await saver.setup()
+        app.state.checkpointer = saver
+        yield
 
 
 app = FastAPI(title="Drug Design Agent", lifespan=lifespan)
@@ -57,6 +74,55 @@ class Session:
         self.messages = []
         self.phase = "init"
         self.tool_logs = []
+
+
+# ========== Agent 单例 + 记忆提取 ==========
+
+def get_or_create_agent(backend: str, quantization: str):
+    """获取或创建 agent 单例(按 backend+quantization 缓存,复用 checkpointer)。
+
+    checkpointer 必须复用同一实例,否则 thread_id 无法恢复历史状态——
+    这是会话内记忆生效的前提(旧实现每次请求新建 MemorySaver 即此问题)。
+    """
+    key = (backend, quantization)
+    agent = app.state.agent_cache.get(key)
+    if agent is None:
+        from agent.graph import create_agent
+        agent = create_agent(
+            backend=backend, quantization=quantization,
+            checkpointer=app.state.checkpointer,
+            profile_store=app.state.profile_store,
+            user_id=app.state.user_id,
+        )
+        app.state.agent_cache[key] = agent
+    return agent
+
+
+async def _extract_and_save_facts(backend: str, quantization: str,
+                                  user_message: str, ai_reply: str):
+    """异步提取本轮用户事实并合并写入 ProfileStore(fire-and-forget)。
+
+    在每轮对话 stream 结束后由 asyncio.create_task 触发,不阻塞 SSE 响应。
+    失败仅记日志,不影响主对话流程。
+    """
+    if not getattr(app.state, "enable_fact_extraction", False):
+        return
+    if not user_message or not ai_reply:
+        return
+    try:
+        from agent.graph import get_llm
+        from core.memory import extract_facts
+        llm = get_llm(backend, quantization)
+        existing = app.state.profile_store.get(app.state.user_id)
+        # extract_facts 内部为同步 llm.invoke,放线程池避免阻塞事件循环
+        facts = await asyncio.to_thread(
+            extract_facts, llm, user_message, ai_reply, existing
+        )
+        if facts:
+            app.state.profile_store.merge(app.state.user_id, facts)
+            logger.info(f"[memory] 用户画像已更新: {facts}")
+    except Exception as e:
+        logger.warning(f"[memory] 提取用户事实失败: {e}")
 
 
 # ========== API 路由 ==========
@@ -105,9 +171,11 @@ def _looks_like_tool_json(text: str) -> bool:
 @app.post("/api/chat/{session_id}")
 async def chat(session_id: str, request: Request):
     """SSE 流式对话接口"""
+    # session 找不到时自动重建(服务重启后 app.state.sessions 丢失,但 checkpointer 仍有历史)
     session = app.state.sessions.get(session_id)
     if not session:
-        raise HTTPException(404, "Session not found")
+        session = Session(session_id)
+        app.state.sessions[session_id] = session
 
     body = await request.json()
     user_message = body.get("message", "")
@@ -119,15 +187,21 @@ async def chat(session_id: str, request: Request):
         backend, quantization = model_val, None
 
     async def event_stream():
-        from agent.graph import create_agent
         from langchain_core.messages import HumanMessage
 
-        agent = create_agent(backend=backend, quantization=quantization)
+        agent = get_or_create_agent(backend, quantization)
         config_dict = {
             "configurable": {"thread_id": session_id},
             "recursion_limit": 50,  # 增加递归限制
         }
         input_state = {"messages": [HumanMessage(content=user_message)]}
+
+        ai_reply_parts = []  # 累积本轮 AI 文本,供记忆提取
+
+        # 调试:打印即将注入 system prompt 的用户画像
+        _profile = app.state.profile_store.get(app.state.user_id)
+        if _profile:
+            logger.info(f"[memory] 注入用户画像到 system prompt: {_profile}")
 
         # 创建该会话的终止信号
         cancel_evt = asyncio.Event()
@@ -297,8 +371,17 @@ async def chat(session_id: str, request: Request):
                     c = content.strip()
                     if _looks_like_tool_json(c):
                         continue
+                    ai_reply_parts.append(content)
                     yield f"event: message\ndata: {json.dumps({'type': 'text', 'content': content}, ensure_ascii=False)}\n\n"
 
+            # 对话结束:异步提取用户事实写入画像(跨会话记忆)
+            ai_reply = "".join(ai_reply_parts)
+            if ai_reply:
+                task = asyncio.create_task(_extract_and_save_facts(
+                    backend, quantization, user_message, ai_reply
+                ))
+                app.state.bg_tasks.add(task)
+                task.add_done_callback(app.state.bg_tasks.discard)
             yield f"event: done\ndata: {json.dumps({'session_id': session_id})}\n\n"
 
         except Exception as e:
@@ -396,6 +479,35 @@ async def delete_history(session_id: str):
     """删除会话"""
     from core.history_store import delete
     delete(session_id)
+    return {"status": "ok"}
+
+
+# ========== 用户画像 API ==========
+
+@app.get("/api/profile")
+async def get_profile():
+    """获取当前用户的跨会话画像"""
+    return {
+        "user_id": app.state.user_id,
+        "profile": app.state.profile_store.get(app.state.user_id),
+    }
+
+
+@app.post("/api/profile")
+async def save_profile(request: Request):
+    """整体覆盖当前用户画像(前端编辑后保存)"""
+    body = await request.json()
+    profile = body.get("profile", {})
+    if not isinstance(profile, dict):
+        profile = {}
+    app.state.profile_store.put(app.state.user_id, profile)
+    return {"status": "ok", "profile": profile}
+
+
+@app.delete("/api/profile")
+async def clear_profile():
+    """清空当前用户画像"""
+    app.state.profile_store.put(app.state.user_id, {})
     return {"status": "ok"}
 
 
