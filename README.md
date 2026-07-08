@@ -7,7 +7,7 @@
 [![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek-green.svg)](https://platform.deepseek.com/)
 [![Local LLM](https://img.shields.io/badge/LLM-Qwen2.5--7B--DPO-purple.svg)](https://www.modelscope.cn/models/Scorpio1314/qwen25-7b-dpo-mol-design)
 
-> **药物化学领域的智能 Agent**：基于 LangGraph 的 ReAct Agent，配备 9 个专业工具，可与药物化学家自由对话，按需调用工具完成文献调研、知识图谱查询、SAR 规则分析、PDB 结构检索、新分子设计、四层漏斗打分等任务。
+> **药物化学领域的智能 Agent**：基于 LangGraph 的 ReAct Agent，配备 11 个专业工具，可与药物化学家自由对话，按需调用工具完成文献调研、知识图谱查询、SAR 规则分析、PDB 结构检索、新分子设计、四层漏斗打分、自迭代分子优化等任务。
 >
 > 支持两种 LLM 后端——**DeepSeek API**（默认）与**本地 Qwen2.5-7B 领域垂类模型**（经 DPO 药物设计 CoT 微调，右上角模型选择器一键切换，支持 4bit/8bit/fp16 量化）。详见 [本地垂类模型](#本地垂类模型可选)章节。
 
@@ -71,6 +71,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 直接问"我是谁"，Agent 从用户画像中读取姓名与研究领域并准确回答。
 
 > 📄 **更多内容**：完整深度研究报告（含时间线分析、推理链、PDB 3D 结构分析、SAR 规则详解、可执行建议等）请参见 [完整报告示例](docs/full-report-example.md)。
+> 📄 **自主进化优化报告示例**（每代生成->打分->因果推理->假设驱动，迭代直到收敛）请参见 [进化优化报告示例](docs/evolution-report-example.md)。
 
 ---
 
@@ -83,6 +84,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 - [四层漏斗打分系统](#四层漏斗打分系统)
 - [本地垂类模型](#本地垂类模型可选)
 - [记忆系统（双层架构）](#记忆系统双层架构)
+- [自迭代分子优化（evolution_step）](#自迭代分子优化evolution_step)
 - [安装与运行](#安装与运行)
 - [项目结构](#项目结构)
 - [工具 API 参考](#工具-api-参考)
@@ -96,7 +98,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 | 模块 | 功能 |
 |------|------|
 | **🤖 ReAct Agent** | 基于 LangGraph，支持 DeepSeek API 与本地 Qwen2.5-7B DPO 双后端，右上角一键切换，自主决策工具调用 |
-| **🔧 工具集** | 9 个专业工具：论文检索、Tier1+Tier2+Tier3 论文分析、知识图谱查询、PDB 检索、分子设计、四层漏斗打分 |
+| **🔧 工具集** | 11 个专业工具：论文检索、Tier1+Tier2+Tier3 论文分析、知识图谱查询、PDB 检索、分子设计、四层漏斗打分、自迭代分子优化 |
 | **📚 论文搜索** | PubMed E-utilities API（生物医药/药物化学论文主场），自动去重，增量更新 |
 | **🧠 智能筛选** | LLM 语义排序，Top 5 深度分析，已入图谱论文自动跳过 |
 | **🕸️ 知识图谱** | 13 实体 + 12 关系，支持 FTS5 全文搜索 / 时间线查询 / 骨架演进分析 / 跨域关联 |
@@ -105,6 +107,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 | **🎯 有理有据设计** | 基于 SAR 规则 + 思维链 + 靶点 3D 结构 + 代表化合物综合设计新分子 |
 | **🏆 四层漏斗打分** | RDKit + DeepPurpose + DeepChem + UniMol 多模型互补评估 |
 | **🧠 双层记忆** | 会话内 AsyncSqliteSaver 检查点 + 跨会话 ProfileStore 用户画像，服务重启不丢失 |
+| **🧬 自迭代分子优化** | evolution_step 多代闭环:生成->四层漏斗打分->因果推理->假设驱动,迭代直到收敛,每代显式推理 |
 | **🌐 Web 可视化** | 实时 SSE 流式输出 + Cytoscape.js 知识图谱可视化 |
 
 ---
@@ -125,10 +128,11 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 └─────────────────────────────────┬────────────────────────────────┘
                                   ▼
 ┌──────────────────────────────────────────────────────────────────┐
-│                          工具集 (9 个)                            │
+│                          工具集 (11 个)                           │
 │  search_papers │ screen_and_analyze │ extract_cot │ search_pdb  │
 │  query_knowledge │ query_knowledge_graph │ export_graph_data    │
-│  design_molecules │ score_molecules_advanced                     │
+│  design_molecules │ score_molecules_advanced │ evolution_step   │
+│  fuse_knowledge                                                 │
 └─────────────────────────────────┬────────────────────────────────┘
                                   ▼
 ┌──────────────────────────────────────────────────────────────────┐
@@ -266,6 +270,30 @@ python -c "from modelscope import snapshot_download; print(snapshot_download('Sc
 
 ---
 
+## 自迭代分子优化（evolution_step）
+
+`evolution_step` 是一个**假设驱动的自迭代分子优化闭环**工具，融合迭代搜索、外部验证、CoT、因果推理与自我改进。当用户要"深度进化优化""多轮迭代找更高分分子"时，Agent 跳过标准 9 步工作流，只需 `search_pdb` 拿序列 -> 循环调用 `evolution_step`（每代一次），直到收敛。
+
+### 每代流程（5 步，含显式推理）
+
+1. **生成（CoT）**：LLM 生成 N 个候选分子，带设计理由；注入累积经验 + 历史最优 + 上代假设
+2. **外部验证**：四层漏斗打分（L1/L2/L3/L4 + final_score）
+3. **因果推理**：LLM 分析 best/worst 的结构-活性因果链（为什么好/差），并检验上代假设
+4. **假设生成**：基于因果，提出下代要验证的具体假设（在哪个分子上做什么修饰、预期、依据）；同时更新累积经验
+5. **收敛判断**：连续 `patience` 代无提升或达 `max_generations` 即停
+
+### 配置
+
+| 参数 | 默认 | 说明 |
+|------|------|------|
+| `smiles_per_gen` | 6 | 每代生成分子数 |
+| `patience` | 3 | 连续多少代无提升即收敛 |
+| `max_generations` | 10 | 最大代数 |
+
+收敛判据：连续 `patience` 代 best_final_score 无提升（容差 1e-4），或达 `max_generations`。
+
+---
+
 ## 安装与运行
 
 ### 环境要求
@@ -354,7 +382,7 @@ drug-design-agent/
 │   ├── prompts.py                 # 系统提示词，定义工作流和报告结构
 │   ├── state.py                   # LangGraph State
 │   ├── graph.py                   # ReAct 工作流定义
-│   └── tools.py                   # 9 个核心工具函数
+│   └── tools.py                   # 11 个核心工具函数
 ├── analyzer/                       # 三级论文分析
 │   ├── tier1_abstract.py          # Tier1 摘要相关性筛选
 │   ├── tier2_fulltext.py          # Tier2 全文实体提取（化合物/靶点/SAR/机制）
@@ -393,6 +421,7 @@ drug-design-agent/
 │   └── projects/                  # 项目数据
 ├── docs/                           # 文档
 │   ├── full-report-example.md     # 完整深度研究报告示例
+│   ├── evolution-report-example.md # 自主进化优化报告示例
 │   └── screenshots/               # 8 张系统截图
 ├── server.py                      # FastAPI 入口
 ├── config.py                      # 统一配置
@@ -416,6 +445,9 @@ drug-design-agent/
 | `score_molecules_advanced` | `smiles_list`, `target`, `target_sequence` | 四层漏斗分数 |
 | `query_knowledge` | `query_type`, `target` | 化合物/SAR/论文/方法/疾病 综合查询 |
 | `query_knowledge_graph` | `query_type` (timeline/deep_search/scaffold_evolution/cross_domain/fts) | 高级图查询 |
+| `export_graph_data` | `target` | 前端可视化 JSON |
+| `fuse_knowledge` | `auto` | 实体去重与融合 |
+| `evolution_step` | `target`, `target_sequence`, `generation`, `best_smiles`, `best_score`, `experience`, `no_improve`, `hypothesis` | 本代最优 + 因果分析 + 下代假设 + `should_continue` |
 
 ### Python API 示例
 

@@ -665,6 +665,31 @@ body {
 
 .tool-inline-result strong { color: var(--accent); }
 
+/* ===== Evolution Progress ===== */
+.evo-progress {
+  margin: 6px 14px 10px 40px;
+  border-left: 3px solid var(--accent);
+  background: var(--bg);
+  border-radius: 4px;
+  padding: 4px 8px;
+  max-height: 240px; overflow-y: auto;
+}
+.evo-gen-row {
+  padding: 4px 0;
+  border-bottom: 1px dashed var(--border-light);
+  font-family: var(--font-mono); font-size: 12px;
+  color: var(--text-secondary);
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+}
+.evo-gen-row:last-child { border-bottom: none; }
+.evo-gen-row.best { background: rgba(0,0,0,0.03); border-radius: 3px; padding: 4px 6px; }
+.evo-gen { font-weight: 700; color: var(--accent); }
+.evo-score { font-weight: 700; color: var(--green, #2e7d32); }
+.evo-layers { color: var(--text-muted); }
+.evo-gate { font-size: 11px; color: var(--text-muted); }
+.evo-smiles { font-family: var(--font-mono); color: var(--text-secondary); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.evo-exp { width: 100%; color: var(--text-muted); font-size: 11px; line-height: 1.4; margin-top: 2px; }
+
 /* ===== Loading Spinner ===== */
 .loading-spinner {
   display: inline-block; width: 16px; height: 16px;

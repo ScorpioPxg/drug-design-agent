@@ -975,6 +975,233 @@ def design_molecules(
         return json.dumps({"target": target, "error": str(e), "molecules": []}, ensure_ascii=False)
 
 
+# ===================== 进化优化(自治闭环,单代步骤)=====================
+
+@tool
+async def evolution_step(
+    target: str,
+    target_sequence: str,
+    generation: int,
+    best_smiles: str = "",
+    best_score: float = 0.0,
+    experience: str = "",
+    no_improve: int = 0,
+    hypothesis: str = "",
+    sar_rules_json: str = "",
+    base_smiles: str = "",
+    binding_site: str = "",
+    smiles_per_gen: int = 6,
+    patience: int = 3,
+    max_generations: int = 10,
+) -> str:
+    """进化优化的单代步骤:生成分子 -> 四层漏斗打分 -> 因果推理 -> 提出下代假设。
+
+    多代进化由 agent 循环调用此工具实现:
+    1. 第 1 代:generation=1,best_smiles/best_score/experience/no_improve/hypothesis 留空
+    2. 每代调用后,把返回的 best_smiles/best_score/experience/no_improve/hypothesis 原样传给下一代(generation+1)
+    3. 当返回的 should_continue=false,停止调用,向用户汇报最终最优分子
+
+    每代含显式推理:因果分析 best/worst 结构-活性差异 + 检验上代假设 -> 提出下代假设(假设驱动)。
+
+    Args:
+        target: 靶点名称
+        target_sequence: 靶点蛋白序列(必需,来自 search_pdb)
+        generation: 当前代数(从 1 开始)
+        best_smiles: 历史最优分子 SMILES(上代返回,首代留空)
+        best_score: 历史最优 final_score(上代返回,首代 0)
+        experience: 累积经验(上代返回,首代留空)
+        no_improve: 连续无提升代数(上代返回,首代 0)
+        hypothesis: 上代提出的待验证假设(上代返回的 next_hypothesis,首代留空)
+        sar_rules_json: SAR 规则 JSON(可选)
+        base_smiles: 种子分子(可选)
+        binding_site: 结合位点(可选)
+        smiles_per_gen: 每代生成分子数,默认 6
+        patience: 连续多少代无提升即收敛,默认 3
+        max_generations: 最大代数,默认 10
+
+    Returns:
+        JSON: generation, gen_best, best_smiles, best_score, experience,
+        no_improve, improved, hypothesis, next_hypothesis, reason,
+        should_continue, summary
+    """
+    import asyncio
+    import json
+    from langchain_openai import ChatOpenAI
+    from designer.advanced_scorer import rank_molecules_advanced
+
+    logger.info(f"[evolution_step] 靶点={target}, gen={generation}, "
+                f"best_score={best_score}, no_improve={no_improve}")
+
+    if not target_sequence:
+        return json.dumps({"error": "缺少 target_sequence,请先调用 search_pdb"}, ensure_ascii=False)
+
+    sar_rules = []
+    if sar_rules_json:
+        try:
+            sar_rules = json.loads(sar_rules_json)
+        except Exception:
+            pass
+    base_mols = [s.strip() for s in base_smiles.split(",") if s.strip()] if base_smiles else []
+
+    # 工具内 LLM(沿用 design_molecules 模式,与 agent backend 解耦)
+    def _llm():
+        return ChatOpenAI(
+            model="deepseek-v4-flash",
+            api_key=LLM_CONFIG["api_key"],
+            base_url="https://api.deepseek.com",
+            temperature=0.4,
+            timeout=120,
+        )
+
+    def _gen_prompt(experience, best_ever_smiles, best_ever_score, hypothesis, gen):
+        p = f"你是资深药物化学家,对抗{target}进行新一轮分子设计。本轮是进化第 {gen} 代,要产出 {smiles_per_gen} 个候选分子。\n\n靶点: {target}\n"
+        if sar_rules:
+            p += "\nSAR 规则参考:\n"
+            for i, r in enumerate(sar_rules[:5], 1):
+                if isinstance(r, dict):
+                    p += f"  {i}. {r.get('modification', '')} -> {r.get('effect', '')}\n"
+                else:
+                    p += f"  {i}. {r}\n"
+        if base_mols:
+            p += "\n种子分子(可在其结构上合理修饰):\n"
+            for i, s in enumerate(base_mols[:3], 1):
+                p += f"  {i}. {s}\n"
+        if binding_site:
+            p += f"\n结合位点残基: {binding_site}\n  设计时应考虑与这些残基的氢键/疏水作用。\n"
+        if target_sequence:
+            p += f"\n靶点序列(前80aa): {target_sequence[:80]}...\n"
+        if best_ever_smiles:
+            p += f"\n【历史最优分子】SMILES: {best_ever_smiles}  final_score: {best_ever_score:.4f}\n  请在其基础上探索改进方向,不要简单重复。\n"
+        if experience:
+            p += f"\n【累积经验(自我改进)】\n{experience}\n  请吸取经验,避免已知坑,延续有效策略。\n"
+        if hypothesis:
+            p += f"\n【上代假设(本代重点验证)】\n{hypothesis}\n  请围绕此假设设计:直接验证 + 探索相关变体。\n"
+        p += f"\n设计要求:\n- 只返回 JSON,无其他文本\n- 产出 {smiles_per_gen} 个分子,每个含 smiles, design_reason, expected_ic50_range\n- 所有 SMILES 必须 RDKit 可解析\n- 鼓励结构多样性\n\n输出格式: {{\"molecules\": [{{\"smiles\":\"...\",\"design_reason\":\"...\",\"expected_ic50_range\":\"...\"}}]}}\n"
+        return p
+
+    def _gen(experience, best_ever_smiles, best_ever_score, hypothesis, gen):
+        resp = _llm().invoke(_gen_prompt(experience, best_ever_smiles, best_ever_score, hypothesis, gen))
+        content = resp.content.strip()
+        if "```" in content:
+            import re
+            m = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
+            if m:
+                content = m.group(1)
+        data = json.loads(content)
+        return [m["smiles"] for m in data.get("molecules", []) if m.get("smiles")]
+
+    def _reason_prompt(gen_best, gen_worst, hypothesis, improved):
+        h_text = f"【上代假设】{hypothesis}" if hypothesis else "【上代假设】(无,首代)"
+        return f"""你是药物设计因果分析专家。分析本轮最优与最差分子的结构-活性因果关系,并检验上代假设。
+
+{h_text}
+【本轮最优】SMILES: {gen_best.get('smiles', '')}  final_score: {gen_best.get('final_score', 0):.4f}
+  L1(质量)={gen_best.get('layer1_score', 0):.3f}  L2(结合)={gen_best.get('docking_normalized', 0):.3f}  L3(ADMET)={gen_best.get('admet_score', 0):.3f}  L4(UniMol)={gen_best.get('unimol_score', 0):.3f}  门槛={gen_best.get('gate_status', '')}
+【本轮最差】SMILES: {gen_worst.get('smiles', '')}  final_score: {gen_worst.get('final_score', 0):.4f}
+  L1={gen_worst.get('layer1_score', 0):.3f}  L2={gen_worst.get('docking_normalized', 0):.3f}  L3={gen_worst.get('admet_score', 0):.3f}
+【本轮是否提升】{'是' if improved else '否'}
+
+请做因果分析(不超过 250 字):
+1. 最优分子为何高分?从结构->相互作用->活性的因果链说明(如"X 基团与 Y 残基氢键,提升 L2")。
+2. 最差分子为何低分?哪个结构特征拖累(如"长烷基链致 L3 差")。
+3. 若有上代假设:本轮结果是否支持它?对/错在哪?
+4. 最优 vs 最差的关键结构差异如何导致分数差。
+直接给分析,不要寒暄。"""
+
+    def _reason(gen_best, gen_worst, hypothesis, improved):
+        resp = _llm().invoke(_reason_prompt(gen_best, gen_worst, hypothesis, improved))
+        return resp.content.strip()
+
+    def _hypothesize_prompt(gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score):
+        return f"""你是药物设计假设生成专家。基于本轮因果分析,提出下一代要验证的具体假设,并更新累积经验。
+
+【因果分析】{reason}
+【累积经验】{experience or '(无)'}
+【历史最优】SMILES: {best_smiles}  final_score: {best_score:.4f}
+【本轮最优】SMILES: {gen_best.get('smiles', '')}  final_score: {gen_best.get('final_score', 0):.4f}
+【本轮是否提升】{'是' if improved else '否(需反思上代假设,调整方向)'}
+【上代假设】{hypothesis or '(无)'}
+
+请输出 JSON:
+- next_hypothesis: 下代要验证的具体假设(在哪个分子基础上做什么修饰、预期提升哪个层级、依据哪条因果/经验),一段话,不超过 150 字。无提升时应反思并换方向。
+- experience: 更新后的累积经验(把本轮新规律并入已有经验,保留有效、去掉冗余,不超过 600 字)。
+输出格式: {{"next_hypothesis": "...", "experience": "..."}}"""
+
+    def _hypothesize(gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score):
+        resp = _llm().invoke(_hypothesize_prompt(gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score))
+        content = resp.content.strip()
+        if "```" in content:
+            import re
+            m = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
+            if m:
+                content = m.group(1)
+        try:
+            data = json.loads(content)
+            nh = data.get("next_hypothesis", "").strip()
+            exp = data.get("experience", "").strip()[-800:]
+            return nh, (exp or experience)
+        except Exception:
+            return "", (experience or "")
+
+    try:
+        # 1. CoT 生成(注入累积经验 + 历史最优 + 上代假设)
+        smiles = await asyncio.to_thread(_gen, experience, best_smiles, best_score, hypothesis, generation)
+        if not smiles:
+            logger.warning(f"[evolution_step] gen{generation} 未生成有效分子,用种子兜底")
+            smiles = list(base_mols)
+            if not smiles:
+                return json.dumps({"error": "未生成有效分子", "should_continue": False,
+                                   "generation": generation}, ensure_ascii=False)
+        # 2. 外部验证(四层漏斗,已按 final_score 降序)
+        results = await asyncio.to_thread(rank_molecules_advanced, smiles, target, target_sequence)
+        if not results:
+            return json.dumps({"error": "打分失败", "should_continue": False,
+                               "generation": generation}, ensure_ascii=False)
+        gen_best = results[0]
+        gen_worst = results[-1]
+        # 3. 更新历史最优 + 收敛判断(先算 improved,供因果分析用)
+        cur_score = gen_best.get("final_score", 0)
+        if not best_smiles or cur_score > best_score + 1e-4:
+            best_smiles = gen_best.get("smiles", "")
+            best_score = cur_score
+            no_improve = 0
+            improved = True
+        else:
+            no_improve = no_improve + 1
+            improved = False
+        # 4. 因果推理:分析 best/worst 结构-活性因果 + 检验上代假设
+        reason = await asyncio.to_thread(_reason, gen_best, gen_worst, hypothesis, improved)
+        # 5. 假设生成 + 经验更新:提出下代假设,合并经验
+        next_hypothesis, experience = await asyncio.to_thread(
+            _hypothesize, gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score)
+        should_continue = no_improve < patience and generation < max_generations
+        logger.info(f"[evolution_step] gen{generation} 本代best={cur_score:.4f} 历史best={best_score:.4f} "
+                    f"improved={improved} no_improve={no_improve}/{patience} continue={should_continue}")
+        summary = (f"第{generation}代:本代最优 final_score={cur_score:.4f},历史最优={best_score:.4f}"
+                   f"({'提升' if improved else '未提升'}),连续无提升 {no_improve}/{patience}。\n"
+                   f"【因果】{reason[:150]}\n"
+                   f"【下代假设】{next_hypothesis[:150]}"
+                   f"{'继续调用下一代 evolution_step(generation=' + str(generation+1) + ', best_smiles/best_score/experience/no_improve/hypothesis 用本代返回值)' if should_continue else '已收敛/达上限,停止调用,向用户汇报最优分子。'}")
+        return json.dumps({
+            "generation": generation,
+            "gen_best": gen_best,
+            "best_smiles": best_smiles,
+            "best_score": best_score,
+            "experience": experience,
+            "no_improve": no_improve,
+            "improved": improved,
+            "hypothesis": hypothesis,
+            "next_hypothesis": next_hypothesis,
+            "reason": reason,
+            "should_continue": should_continue,
+            "summary": summary,
+        }, ensure_ascii=False)
+    except Exception as e:
+        logger.error(f"[evolution_step] 失败: {e}")
+        return json.dumps({"error": str(e), "should_continue": False,
+                           "generation": generation}, ensure_ascii=False)
+
+
 # ===================== PDB 查询 =====================
 
 @tool
@@ -1116,6 +1343,7 @@ ALL_TOOLS = [
     export_graph_data,
     design_molecules,
     score_molecules_advanced,
+    evolution_step,
     search_pdb,
     fuse_knowledge,
     extract_cot,

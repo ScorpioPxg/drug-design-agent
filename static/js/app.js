@@ -12,6 +12,7 @@ const S = {
   abortController: null,
   knowledgeData: {},   // 累积的知识图谱数据
   currentModel: localStorage.getItem('mf-model') || 'deepseek',
+  evoWs: null,         // evolutionary_optimize 进度推送 WebSocket
 };
 
 // ===================== DOM =====================
@@ -709,6 +710,57 @@ function updateToolInline(toolName, status, result) {
   scrollBottom();
 }
 
+// ===================== Evolution Progress (WebSocket) =====================
+function ensureEvoWs() {
+  if (!S.sessionId) return;
+  if (S.evoWs && S.evoWs.readyState === 1 && S.evoWs._sid === S.sessionId) return;
+  if (S.evoWs) { try { S.evoWs.close(); } catch(e){} }
+  try {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/ws/tools/${S.sessionId}`);
+    ws._sid = S.sessionId;
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'evolution_gen') renderEvoGen(msg.data || {});
+      } catch(e) {}
+    };
+    ws.onclose = () => { if (S.evoWs === ws) S.evoWs = null; };
+    S.evoWs = ws;
+  } catch(e) { /* WebSocket 不可用不影响主流程 */ }
+}
+
+function renderEvoGen(d) {
+  // 找当前 running 的 evolutionary_optimize 工具 inline,把每代进展 append 到它的 wrapper
+  let target = null;
+  for (const k in S.pendingTools) {
+    const p = S.pendingTools[k];
+    if (p.toolName === 'evolutionary_optimize' && p.el && p.el.classList.contains('running')) {
+      target = p; break;
+    }
+  }
+  if (!target) return;
+  let box = target.wrapper.querySelector('.evo-progress');
+  if (!box) {
+    box = document.createElement('div');
+    box.className = 'evo-progress';
+    target.wrapper.appendChild(box);
+  }
+  const row = document.createElement('div');
+  row.className = 'evo-gen-row';
+  row.innerHTML =
+    `<span class="evo-gen">Gen ${esc(d.gen || '-')}</span>` +
+    `<span class="evo-score">⭐ ${(d.best_score||0).toFixed(4)}</span>` +
+    `<span class="evo-layers">L1 ${(d.l1||0).toFixed(2)} · L2 ${(d.l2||0).toFixed(2)} · L3 ${(d.l3||0).toFixed(2)} · L4 ${(d.l4||0).toFixed(2)}</span>` +
+    `<span class="evo-gate">${esc(d.gate || '')}</span>` +
+    `<span class="evo-smiles" title="${esc(d.best_smiles||'')}">${esc((d.best_smiles||'').slice(0,40))}${(d.best_smiles||'').length>40?'…':''}</span>` +
+    `<div class="evo-exp">${esc((d.experience||'').slice(0,120))}</div>`;
+  box.appendChild(row);
+  box.querySelectorAll('.evo-gen-row').forEach(r => r.classList.remove('best'));
+  row.classList.add('best');
+  scrollBottom();
+}
+
 // ===================== SSE Chat Flow =====================
 async function send() {
   const msg = dom.input.value.trim();
@@ -729,6 +781,7 @@ async function send() {
   S.abortController = new AbortController();
 
   try {
+    ensureEvoWs();
     const resp = await fetch(`/api/chat/${S.sessionId}`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
@@ -784,6 +837,9 @@ async function send() {
               if (data.result_summary) {
                 _routeToolResult(data.tool, data.result_summary);
               }
+              break;
+            case 'evolution_gen':
+              renderEvoGen(data);
               break;
             case 'error':
               curStream.el.innerHTML += `<p style="color:var(--red)">${esc(data.error)}</p>`;

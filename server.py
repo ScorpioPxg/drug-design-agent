@@ -196,6 +196,10 @@ async def chat(session_id: str, request: Request):
         }
         input_state = {"messages": [HumanMessage(content=user_message)]}
 
+        # 注册进度推送通道(供 evolutionary_optimize 工具推送每代进展到前端 WebSocket)
+        from agent.progress import register_pusher, unregister_pusher
+        register_pusher(session_id, _notify_tools)
+
         ai_reply_parts = []  # 累积本轮 AI 文本,供记忆提取
 
         # 调试:打印即将注入 system prompt 的用户画像
@@ -353,6 +357,13 @@ async def chat(session_id: str, request: Request):
                             except:
                                 pass
 
+                elif kind == "on_custom_event":
+                    # 工具内 dispatch_custom_event(如 evolutionary_optimize 每代进展)转发给前端
+                    ev_name = event.get("name", "")
+                    ev_data = event.get("data", {})
+                    if ev_name:
+                        yield f"event: {ev_name}\ndata: {json.dumps(ev_data, ensure_ascii=False)}\n\n"
+
                 elif kind == "on_chat_model_stream":
                     # 双重检查：depth 计数器 + session 实际状态
                     if _tool_depth > 0:
@@ -388,6 +399,7 @@ async def chat(session_id: str, request: Request):
             yield f"event: error\ndata: {json.dumps({'error': str(e)}, ensure_ascii=False)}\n\n"
         finally:
             app.state.cancel_events.pop(session_id, None)
+            unregister_pusher(session_id)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")
 
