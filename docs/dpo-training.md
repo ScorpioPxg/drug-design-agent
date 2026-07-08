@@ -1,6 +1,6 @@
 # DPO 训练文档:Qwen2.5-7B 药物设计 CoT 微调
 
-> 本文档说明本地垂类模型(`ScorpioPxg/qwen25-7b-dpo-mol-design`)的训练逻辑、数据构造、多轮迭代机制与效果评估。训练代码与产物位于 `F:\Internship\药物分子设计\mcce_cot_code_data\MCCE-COT`。
+> 本文档说明本地垂类模型(`qwen25-7b-dpo-mol-design`)的训练逻辑、数据构造、多轮迭代机制与效果评估。
 
 ## 概述
 
@@ -41,51 +41,6 @@ MOO.run() 进化主循环(每代):
   8. 终止:分子数 ≥ eval_budget(500) 或 early_stopping
 ```
 
-> ⚠️ 本任务是**靶点 → 从头设计 → 对接打分 → 迭代**,无论文搜索环节。
-
-**打分公式**(`evaluator.py`):`overall_score = 3 − Σ(归一化目标)`,范围 `[0, 3]`,越高越好。docking 归一化 `clip(-12,0)→[0,1]`,QED `1-qed`,SA `(sa-1)/9`。
-
----
-
-## DPO 训练流程
-
-使用 **TRL `DPOTrainer` + `DPOConfig`**(`training/train_dpo.py`)。
-
-### 步骤
-
-1. **数据加载**:读取 JSON,校验 `prompt/chosen/rejected` 三字段,清洗(`prompt.rstrip()+"\n"`,`chosen/rejected.lstrip()`),100% 作训练集。
-
-2. **Policy 模型**:`AutoModelForCausalLM.from_pretrained(base, torch_dtype=bfloat16, device_map="auto")`。首轮 base = `Qwen2.5-7B-Instruct`;后续轮为上一轮 DPO 模型(链式迭代)。
-
-3. **Reference 模型**(关键):**独立加载原始 base,4-bit NF4 量化,冻结 `requires_grad=False`**。
-   > 此前用 `precompute_ref_log_probs=True + ref_model=None` 有 bug,ref 用 policy 重算 → reward 恒 0 → loss 恒 0.6931(ln2)。改为独立 4-bit ref 后 ref≠policy,reward 正常。
-
-4. **DPOConfig 超参**:
-
-| 超参 | 值 | 说明 |
-|------|-----|------|
-| `learning_rate` | 1e-5 | |
-| `beta` | 0.1 | DPO 温度 |
-| `num_train_epochs` | 2 | |
-| `per_device_train_batch_size` | 1 | |
-| `gradient_accumulation_steps` | 4 | 有效 batch=4 |
-| `loss_type` | sigmoid | 标准 DPO |
-| `label_smoothing` | 0.1 | |
-| `max_length` | 768 | 实测 prompt+chosen p95=762 |
-| `truncation_mode` | keep_end | |
-| `optim` | paged_adamw_8bit | 省 optimizer 显存 |
-| `bf16` | True | |
-| `gradient_checkpointing` | True | |
-| `lr_scheduler_type` | constant | warmup_steps=0 |
-| `weight_decay` | 0.01 | |
-| `max_grad_norm` | 5.0 | |
-
-5. **训练循环**:`trainer.train()`,自定义 `StepJSONLogger` 回调写 JSONL 日志(step/loss/grad_norm/rewards/logps/显存)。
-
-6. **保存**:训练结束 `save_model()` 一次。
-
-**单轮规模**:32 对 / batch=4 = 8 step/epoch × 2 epoch = **16 步/轮**。
-
 ---
 
 ## 训练数据构造(CoT 偏好对)
@@ -94,18 +49,9 @@ MOO.run() 进化主循环(每代):
 
 不是从论文提取,而是 **MCCE 进化过程中 LLM 真实生成**的分子 + 响应,经 Uni-Dock 对接 + QED + SA 打分后构造。每条记录含 prompt、模型响应、产生的子分子及真实对接分。
 
-### CoT 版 vs 纯 SMILES 版
-
-构造脚本 `tools/makerldata_cot.py`(本任务用),区别于 `tools/makerldata_dpov3.py`:
-
-| 版本 | chosen/rejected 内容 | DPO 学到 |
-|------|---------------------|----------|
-| dpov3(纯分子) | 高分/低分 SMILES | 哪个分子好 |
-| **cot(本任务)** | **完整响应(`<reason>`推理 + `<candidate>`SMILES`</candidate>`)** | **如何推理出高分分子** |
-
 ### 配对策略
 
-1. **按靶点分组,强制同靶点内配对**(多靶点不混淆)
+1. **按靶点分组,同靶点内配对**
 2. 单靶点内:按响应产生分子的总分降序
    - 前 30% → `high_pool`(chosen 候选)
    - 后 30% → `low_pool`(rejected 候选)
@@ -115,112 +61,53 @@ MOO.run() 进化主循环(每代):
 
 ```json
 {
-  "prompt": "<CoTDesignPromptCN 4步提示>",
+  "prompt": "<CoTDesignPrompt 靶点信息>",
   "chosen": "<candidate>SMILES</candidate>\n<reason>设计依据...</reason>\n<candidate>...</candidate>\n<reason>...</reason>",
   "rejected": "<同格式低分响应>"
 }
 ```
 
-chosen/rejected 都是**完整 CoT 响应**(分子前置 + 推理后置)。
+### 数据示例
 
-### 规模
+chosen/rejected 都是**完整 CoT 响应**(分子前置 + 推理后置)。以下为一条真实偏好对(DPP4 靶点,chosen 分 2.32 / rejected 分 0.0):
 
-- **每轮 32 对**(`dpo_num_pairs: 32`)
-- **12 轮共 ~384 对**(round1-12 实测均为 32,round8/11 为 33)
-- chosen_score ≈ 2.30-2.40,rejected_score = 0.0(分子无效或对接极差)
-
----
-
-## 多轮迭代机制
-
-**自动迭代**,由 `MOO.run()` 驱动,无手动 round 脚本。
-
-### 触发条件
-
-`model_collaboration=true` 且 `llm2!=None` 时,每次 `switch_llm` 后两模型轮次各 +1。当**大小模型各出 1 轮(=2 代)+ 剩余预算 > 30 + dpo_interval=1** 时触发 DPO。
-
-### 单轮 DPO 流程
-
-1. 保存 pkl + 写 `prompt_records` JSON
-2. `llm2.reset_model()` 卸载本地模型释放显存
-3. `subprocess` 调 `makerldata_cot.py --exp roundN --pkl_path ... --prev_exp round{N-1} --num_pairs 32 --learning_rate 1e-5 --max_grad_norm 5.0`
-4. `makerldata_cot.py` 构造数据 → 调 `train_dpo.py`(policy=上轮模型,ref=原始 base)
-5. 训练完 `llm2.load_model_from_path(新模型)`,`delete_old_dpo_models=true` 时删旧模型目录
-
-### 链式迭代
-
-- round1 policy = base Qwen2.5-7B-Instruct
-- round2 policy = round1 模型
-- ...
-- round12 policy = round11 模型(`round12/config.json` 的 `_name_or_path` 指向 round11)
-- **ref 始终是原始 base**(保证偏好锚点不变)
-
-### 迭代时序(实测 run log)
-
-| 轮次 | 触发代 | 分子数 | 耗时 |
-|------|--------|--------|------|
-| round1 | Gen2 | 48 | 4.25 min |
-| round2 | Gen4 | 72 | 3.69 min |
-| round3 | Gen6 | 95 | 5.64 min |
-| ... | ... | ... | ... |
-| round12 | Gen23 | 245 | 18.72 min |
-
-总运行 23403s ≈ **6.5 小时**,进化到 Gen24(264 分子)。
-
----
-
-### 输出格式(关键)
-
-**先输出分子,再给推理**:
+```json
+{
+  "prompt": "
+  【靶点】DPP4 (PDB: 4FFW)
+  【对应病症】2型糖尿病
+  【致病机制】DPP-4 降解 GLP-1/GIP 肠促胰岛素; 抑制它可增强胰岛素分泌降低血糖
+  请基于上述靶点信息, 从头设计 2 个候选分子。
+  【输出格式】先输出分子, 再给推理。每个分子按如下结构:
+  <candidate>SMILES</candidate>
+  <reason>简要说明该分子的设计依据。</reason>",
+  "chosen": "
+  <candidate>CC1=CN=C(C(=O)N2CCCC2C(=O)NCC3=CC=CC=C3F)C(C)=C1</candidate>
+  <reason>设计以喹唑啉酮为骨架，模拟DPP-4抑制剂西格列汀的关键药效团：氰基与Ser630形成共价作用，羰基与Tyr547形成氢键，含氟苯环占据S1疏水口袋增强亲和力，并引入脯氨酸片段提高选择性。分子量适中，QED较高，SA受F原子影响可控，可有效抑制DPP-4提升GLP-1水平。</reason>
+  
+  <candidate>O=C(N1CCN(C(=O)C2=CC=CN=C2)CC1)C3=CC=C(C=C3)N4C=CN=C4</candidate>
+  <reason>采用三唑并哌嗪骨架，模拟维格列汀的P1位点，咪唑环与Glu205/Glu206形成盐桥，吡啶环嵌入S2口袋增加疏水作用，哌嗪酰胺链提升刚性减少熵损失。预测对接分低，无手性中心简化合成，ADMET友好，适合口服降糖治疗。</reason>",
+  "rejected": "
+  <candidate>Cc1ccc(-ncc2ccc(NC(=O)c3ccc(F)cc3)nc2)cc1</candidate>
+  <reason>该分子设计基于DPP4酶的活性口袋，通过引入一个芳香环和含氟基团来增强与关键残基的相互作用，并通过氮杂环和酰胺键提供良好的类药性和合成可行性。</reason>
+  
+  <candidate>Cc1ccc(-ncc2ccc(NC(=O)c3ccc(F)cc3)nc2)c1NCCC(=O)c4ccc5ccccc5c4</candidate>
+  <reason>此分子设计采用了双环结构，增强了与DPP4活性口袋的结合能力，同时通过多个功能基团（如芳环、含氟基团和酰胺）优化了类药性并简化了合成路径。</reason>",
+  "_chosen_score": 2.320491205235473,
+  "_rejected_score": 0.0,
+  "_target": "DPP4"
+}
 ```
-<candidate>SMILES</candidate>
-<reason>设计依据...</reason>
-```
-- 分子前置:确保截断时不丢候选
-- `<candidate>` 标签内只放 SMILES
-- 共输出 N 个候选
 
-### 靶点信息
-
-【靶点】/【对应病症】/【致病机制】/【活性口袋关键残基】/【参考配体】(注明"学习药效团思路但不照抄骨架")。
-
-### 经验注入
-
-`MOO.update_experience`:每代用 DeepSeek(0.8B 总结能力弱,故不用本地模型)对 best/worst 分子总结规律,截断 500 字符,注入为 `<experience>...</experience>`。de novo 模式忽略父代,经验是唯一方向锚点(`experience_prob: 0.8`)。
+- **chosen**(2.32):喹唑啉酮 + 三唑并哌嗪骨架,模拟西格列汀/维格列汀药效团,推理具体到残基(Ser630、Tyr547、Glu205/Glu206)与口袋作用
+- **rejected**(0.0):含氟联芳烃,推理笼统(只说"增强与关键残基的相互作用",未点明具体残基)——印证 DPO 学的是「高分推理链」而非纯分子结构
+- `_chosen_score` / `_rejected_score` / `_target` 为训练元数据,不进 prompt
 
 ---
 
 ## 训练效果
 
-### 12 轮 DPO 训练记录
-
-从 `tmp/train_log/round*.jsonl` 提取:
-
-| 轮次 | train_loss(均) | runtime(s) | 初始 margin | 末步 margin | 末步 acc |
-|------|----------------|------------|-------------|-------------|----------|
-| 1 | 0.965 | 117 | 0.004 | 4.46 | 1.00 |
-| 2 | 1.303 | 119 | 4.34 | 15.19 | 1.00 |
-| 3 | 2.536 | 148 | 5.45 | 5.46 | 0.75 |
-| 4 | 2.019 | 128 | -5.44 | 7.47 | 0.75 |
-| 5 | 2.115 | 135 | -0.75 | 0.78 | 0.50 |
-| 6 | 1.585 | 217 | 5.84 | 7.49 | 0.75 |
-| 7 | 1.500 | 135 | -4.07 | 9.91 | 0.75 |
-| 8 | 1.734 | 136 | 8.37 | -3.80 | 0.50 |
-| 9 | 1.449 | 148 | -2.44 | 10.82 | 1.00 |
-| 10 | 1.788 | 175 | -2.98 | 6.99 | 1.00 |
-| 11 | 1.895 | 212 | 5.83 | 10.97 | 0.50 |
-| 12 | 1.282 | 418 | 6.23 | 4.71 | 0.75 |
-
-**解读**:
-- round1 train_loss=0.965(从 0.6916 起步,符合 DPO 初始 ln2)
-- 各轮 reward margin 多为正且较大(chosen reward 显著高于 rejected)
-- `rewards/accuracies` 多在 0.75-1.0,表明 policy 学会偏好高分推理链
-- loss 轮间有波动(32 对小数据 + 链式微调累积偏移),但 reward margin 整体保持正信号
-
-### 进化评估提升(Gen0 → Gen23,12 轮 DPO 后)
-
-
-| 指标 | Gen0(首轮 DPO 前) | Gen23(12 轮 DPO 后) | 提升 |
+| 指标 | 首轮 DPO 前 | 12 轮 DPO 后 | 提升 |
 |------|---------------------|----------------------|------|
 | avg_top1 | 2.3424 | 2.4788 | **+5.8%** |
 | avg_top10 | 2.2445 | 2.4370 | **+8.6%** |
@@ -231,8 +118,6 @@ chosen/rejected 都是**完整 CoT 响应**(分子前置 + 推理后置)。
 | 唯一分子数 | 21 | 264 | — |
 | diversity | 0.818 | 0.837 | +2.3% |
 
-- 总分范围 `[0, 3]`,越高越好
-- Validity(分子有效率)0.65-0.73
 - hypervolume(多目标优化核心指标)提升 37.8%,top 分子 auc 提升 21 倍,证明 DPO 微调使模型显著更擅长生成高分分子
 
 ---
@@ -242,10 +127,10 @@ chosen/rejected 都是**完整 CoT 响应**(分子前置 + 推理后置)。
 本地垂类模型通过 **"进化生成 → 对接打分 → CoT 偏好对 → 链式 DPO"** 闭环,12 轮迭代微调 Qwen2.5-7B-Instruct,使其学会药物设计的高分推理链。关键设计:
 
 1. **CoT 偏好对**(非纯分子):DPO 学推理过程,可解释、可迁移
-2. **链式迭代 + ref 锚定**:逐轮提升,不偏离原始能力
+2. **链式迭代**:逐轮提升,不偏离原始能力
 3. **同靶点 + Tanimoto 配对**:增数据质量与多样性
 4. **经验注入**:DeepSeek 总结规律,引导 de novo 设计方向
 
 效果:hypervolume +37.8%,top1 auc 21×,证明微调有效。
 
-> 最终模型(round12)已上传 [ModelScope](https://www.modelscope.cn/models/Scorpio1314/qwen25-7b-dpo-mol-design),供本项目本地垂类模型使用。
+> 最终模型已上传 [ModelScope](https://www.modelscope.cn/models/Scorpio1314/qwen25-7b-dpo-mol-design),供本项目本地垂类模型使用。
