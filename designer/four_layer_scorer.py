@@ -634,6 +634,188 @@ class Layer2DeepPurpose:
                 "docking_method": "DeepPurpose-BindingDB"}
 
 
+# Layer 2 (Vina): 分子对接结合预测
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+class Layer2Vina:
+    """Vina 分子对接结合亲和力预测
+
+    输入：靶标 PDB + hotspot 残基 + 配体 SMILES
+    输出：docking score（kcal/mol）-> 归一化 0-1
+
+    依赖：vina.exe、Open Babel（obabel）、RDKit
+    """
+
+    def __init__(self, pdb_path, hotspot_residues=None, chain_id="A", box_padding=10.0):
+        import os as _os
+        _root = Path(__file__).parent.parent
+        # vina.exe 路径：环境变量 > drug-design-agent/ckpt/ > ODesign/ckpt/
+        _candidates = [
+            _os.environ.get("VINA_EXE"),
+            str(_root / "ckpt" / "vina.exe"),
+            str(_root.parent / "ODesign" / "ODesign-main" / "ckpt" / "vina.exe"),
+        ]
+        self.vina_exe = next((p for p in _candidates if p and _os.path.exists(p)), None)
+        if not self.vina_exe:
+            raise FileNotFoundError(f"找不到 vina.exe，检查: {_candidates}")
+        self.pdb_path = pdb_path
+        self.hotspot_residues = set(hotspot_residues or [])
+        self.chain_id = chain_id
+        self.box_padding = box_padding
+        self._cache = {}
+
+        # 1. 准备 receptor PDBQT
+        self.receptor_pdbqt = self._prepare_receptor(pdb_path)
+        # 2. 计算口袋中心 + 盒子大小
+        self.center, self.box_size = self._compute_pocket(pdb_path)
+        print(f"L2: Vina 对接 (receptor={_os.path.basename(pdb_path)}, "
+              f"hotspot={len(self.hotspot_residues)}残基, center={self.center})")
+
+    def _prepare_receptor(self, pdb_path):
+        """PDB -> PDBQT（Open Babel -xr 去除 ROOT/BRANCH）"""
+        import subprocess
+        pdbqt_path = pdb_path.replace(".pdb", "_receptor.pdbqt")
+        if os.path.exists(pdbqt_path):
+            return pdbqt_path
+        result = subprocess.run(
+            ["obabel", pdb_path, "-xr", "-O", pdbqt_path],
+            capture_output=True, text=True, timeout=120
+        )
+        if not os.path.exists(pdbqt_path):
+            raise RuntimeError(f"receptor PDBQT 转换失败: {result.stderr[-200:]}")
+        return pdbqt_path
+
+    def _compute_pocket(self, pdb_path):
+        """从 hotspot 残基坐标计算口袋中心 + 盒子大小"""
+        from rdkit import Chem
+        import numpy as np
+        with open(pdb_path, "r", encoding="utf-8", errors="ignore") as f:
+            mol = Chem.MolFromPDBBlock(f.read(), removeHs=False, sanitize=False)
+        if mol is None:
+            raise RuntimeError("PDB 解析失败")
+        conf = mol.GetConformer()
+        coords = []
+        for atom in mol.GetAtoms():
+            info = atom.GetPDBResidueInfo()
+            if info is None:
+                continue
+            res_id = int(info.GetResidueNumber())
+            if res_id in self.hotspot_residues:
+                pos = conf.GetAtomPosition(atom.GetIdx())
+                coords.append([pos.x, pos.y, pos.z])
+        if not coords:
+            # 没找到 hotspot，用所有原子
+            for atom in mol.GetAtoms():
+                pos = conf.GetAtomPosition(atom.GetIdx())
+                coords.append([pos.x, pos.y, pos.z])
+        coords = np.array(coords)
+        center = coords.mean(axis=0)
+        size = coords.max(axis=0) - coords.min(axis=0) + self.box_padding
+        return (float(center[0]), float(center[1]), float(center[2])), \
+               (float(size[0]), float(size[1]), float(size[2]))
+
+    def _prepare_ligand(self, smiles):
+        """SMILES -> 3D -> PDBQT（RDKit + Open Babel）"""
+        from rdkit import Chem
+        from rdkit.Chem import AllChem
+        import subprocess, tempfile
+        tmp_dir = tempfile.mkdtemp(prefix="vina_ligand_")
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            raise RuntimeError(f"SMILES 解析失败: {smiles}")
+        mol = Chem.AddHs(mol)
+        AllChem.EmbedMolecule(mol, randomSeed=42)
+        AllChem.MMFFOptimizeMolecule(mol)
+        sdf_path = os.path.join(tmp_dir, "ligand.sdf")
+        w = Chem.SDWriter(sdf_path)
+        w.write(mol)
+        w.close()
+        pdbqt_path = os.path.join(tmp_dir, "ligand.pdbqt")
+        result = subprocess.run(
+            ["obabel", sdf_path, "-O", pdbqt_path],
+            capture_output=True, text=True, timeout=60
+        )
+        if not os.path.exists(pdbqt_path):
+            raise RuntimeError(f"ligand PDBQT 转换失败: {result.stderr[-200:]}")
+        return pdbqt_path
+
+    def _prepare_ligand_from_cif(self, cif_path):
+        """从 CIF 提取配体 3D PDBQT（用 ODesign 的 3D 结合姿态，方案 B）"""
+        import subprocess
+        helper = os.path.join(os.path.dirname(__file__), "_extract_ligand.py")
+        result = subprocess.run(
+            ["conda", "run", "-n", "odesign", "--no-capture-output",
+             "python", helper, cif_path, "--output-format", "pdb"],
+            capture_output=True, text=True, timeout=180
+        )
+        pdb_path = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else None
+        if not pdb_path or not os.path.exists(pdb_path):
+            raise RuntimeError(f"从 CIF 提取配体 PDB 失败: {result.stderr[-200:]}")
+        pdbqt_path = pdb_path.replace(".pdb", ".pdbqt")
+        result = subprocess.run(
+            ["obabel", pdb_path, "-O", pdbqt_path],
+            capture_output=True, text=True, timeout=60
+        )
+        if not os.path.exists(pdbqt_path):
+            raise RuntimeError(f"配体 PDBQT 转换失败: {result.stderr[-200:]}")
+        return pdbqt_path
+
+    @staticmethod
+    def normalize(score):
+        """Vina score -> 0-1: -10->1.0, -5->0.5, 0->0.0"""
+        return round(clamp((-score - 5) / 5), 4)
+
+    def score(self, smiles, mol_id="mol", cif_path=None):
+        cache_key = (smiles, cif_path)
+        if cache_key in self._cache:
+            raw = self._cache[cache_key]
+            return {"docking_score_kcal_mol": round(raw, 3),
+                    "docking_normalized": self.normalize(raw),
+                    "docking_status": "success", "docking_method": "Vina"}
+        try:
+            import subprocess
+            if cif_path and os.path.exists(cif_path):
+                ligand_pdbqt = self._prepare_ligand_from_cif(cif_path)
+            else:
+                ligand_pdbqt = self._prepare_ligand(smiles)
+            out_pdbqt = ligand_pdbqt.replace(".pdbqt", "_out.pdbqt")
+            cmd = [
+                self.vina_exe,
+                "--receptor", self.receptor_pdbqt,
+                "--ligand", ligand_pdbqt,
+                "--center_x", str(self.center[0]),
+                "--center_y", str(self.center[1]),
+                "--center_z", str(self.center[2]),
+                "--size_x", str(self.box_size[0]),
+                "--size_y", str(self.box_size[1]),
+                "--size_z", str(self.box_size[2]),
+                "--exhaustiveness", "8",
+                "--num_modes", "5",
+                "--out", out_pdbqt,
+            ]
+            result = subprocess.run(cmd, capture_output=True, timeout=300)
+            stdout = result.stdout.decode('latin-1', errors='replace') if result.stdout else ''
+            # 解析 docking score
+            raw = None
+            for line in stdout.splitlines():
+                if line.strip().startswith("1") and len(line.split()) >= 2:
+                    try:
+                        raw = float(line.split()[1])
+                        break
+                    except ValueError:
+                        continue
+            if raw is None:
+                return {"docking_score_kcal_mol": "", "docking_normalized": 0.0,
+                        "docking_status": "failed: no score", "docking_method": "Vina"}
+            self._cache[cache_key] = raw
+            return {"docking_score_kcal_mol": round(raw, 3),
+                    "docking_normalized": self.normalize(raw),
+                    "docking_status": "success", "docking_method": "Vina"}
+        except Exception as e:
+            return {"docking_score_kcal_mol": "", "docking_normalized": 0.0,
+                    "docking_status": f"failed:{e}", "docking_method": "Vina"}
+
+
 class Layer2ESM2:
     """ESM-2 650M + Morgan FP 结合亲和力预测
 
@@ -749,7 +931,9 @@ class MoleculeScorer:
 
     def __init__(self, deeppurpose_target: str = "HIV-1_protease",
                  deeppurpose_target_seq: Optional[str] = None,
-                 use_unimol: bool = True):
+                 use_unimol: bool = True,
+                 vina_pdb_path: Optional[str] = None,
+                 vina_hotspot: Optional[List[int]] = None):
         self.l1 = Layer1Scorer()
         self.l3 = Layer3Scorer()
         self.l4 = Layer4Aggregator()
@@ -762,21 +946,28 @@ class MoleculeScorer:
             except Exception as e:
                 print(f"Uni-Mol加载失败: {e}")
 
-        print(f"L2: DeepPurpose BindingDB (target={deeppurpose_target})")
-        self.l2 = Layer2DeepPurpose(
-            target_name=deeppurpose_target,
-            target_sequence=deeppurpose_target_seq,
-        )
+        if vina_pdb_path:
+            self.l2 = Layer2Vina(pdb_path=vina_pdb_path, hotspot_residues=vina_hotspot)
+        else:
+            print(f"L2: DeepPurpose BindingDB (target={deeppurpose_target})")
+            self.l2 = Layer2DeepPurpose(
+                target_name=deeppurpose_target,
+                target_sequence=deeppurpose_target_seq,
+            )
 
     def score_one(self, smiles: str, mol_id: str = "mol",
-                  all_smiles: Optional[List[str]] = None) -> Dict:
+                  all_smiles: Optional[List[str]] = None,
+                  cif_path: Optional[str] = None) -> Dict:
         """对单个SMILES打分, 返回所有层的结果"""
         # Layer 1
         r1 = self.l1.score(smiles, all_smiles)
         l1_score = r1["layer1_score"]
 
-        # Layer 2: DeepPurpose 结合亲和力预测
-        r2 = self.l2.score(smiles, mol_id)
+        # Layer 2: 结合亲和力预测（Vina 用 cif_path 3D，DeepPurpose 不用）
+        try:
+            r2 = self.l2.score(smiles, mol_id, cif_path=cif_path)
+        except TypeError:
+            r2 = self.l2.score(smiles, mol_id)  # DeepPurpose 不接受 cif_path
 
         # Layer 3
         r3 = self.l3.score(smiles)
@@ -829,13 +1020,15 @@ class MoleculeScorer:
             "final_score": final, "gate_status": gate, "gate_reason": reason,
         }
 
-    def score_batch(self, molecules: List[Tuple[str, str]]) -> List[Dict]:
-        """批量打分: [(id, smiles), ...]"""
+    def score_batch(self, molecules: List[Tuple[str, str]],
+                    cif_paths: Optional[dict] = None) -> List[Dict]:
+        """批量打分: [(id, smiles), ...], cif_paths: {mol_id: cif_path}"""
         all_smiles = [s for _, s in molecules]
         results = []
         for i, (mid, smi) in enumerate(molecules, 1):
             print(f"[{i}/{len(molecules)}] {mid}", end=" ... ", flush=True)
-            r = self.score_one(smi, mid, all_smiles)
+            cif_path = cif_paths.get(mid) if cif_paths else None
+            r = self.score_one(smi, mid, all_smiles, cif_path=cif_path)
             print(f"L1={r['layer1_score']:.3f}  L2={r['docking_normalized']}  "
                   f"L3={r['admet_score']:.3f}  final={r['final_score']:.4f}  {r['gate_status']}")
             results.append(r)

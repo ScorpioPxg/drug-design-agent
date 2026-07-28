@@ -7,7 +7,7 @@
 [![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek-green.svg)](https://platform.deepseek.com/)
 [![Local LLM](https://img.shields.io/badge/LLM-Qwen2.5--7B--DPO-purple.svg)](https://www.modelscope.cn/models/Scorpio1314/qwen25-7b-dpo-mol-design)
 
-> **药物化学领域的智能 Agent**：基于 LangGraph 的 ReAct Agent，配备 11 个专业工具，可与药物化学家自由对话，按需调用工具完成文献调研、知识图谱查询、SAR 规则分析、PDB 结构检索、新分子设计、四层漏斗打分、自迭代分子优化等任务。
+> **药物化学领域的智能 Agent**：基于 LangGraph 的 ReAct Agent，配备 11 个专业工具，可与药物化学家自由对话，按需调用工具完成文献调研、知识图谱查询、SAR 规则分析、PDB 结构检索、新分子设计、四层漏斗打分、自迭代分子优化等任务。分子生成基于 ODesign 3D 扩散模型，并经 DDPO 强化学习微调（Vina 对接分数提升 5%-10%）。
 >
 > 支持两种 LLM 后端——**DeepSeek API**（默认）与**本地 Qwen2.5-7B 领域垂类模型**（经 DPO 药物设计 CoT 微调，右上角模型选择器一键切换，支持 4bit/8bit/fp16 量化）。详见 [本地垂类模型](#本地垂类模型可选)章节。
 
@@ -71,7 +71,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 直接问"我是谁"，Agent 从用户画像中读取姓名与研究领域并准确回答。
 
 > 📄 **更多内容**：完整深度研究报告（含时间线分析、推理链、PDB 3D 结构分析、SAR 规则详解、可执行建议等）请参见 [完整报告示例](docs/full-report-example.md)。
-> 📄 **自主进化优化报告示例**（每代生成->打分->因果推理->假设驱动，迭代直到收敛）请参见 [进化优化报告示例](docs/evolution-report-example.md)。
+> 📄 **自迭代分子优化报告示例**（每代生成->打分->因果推理->假设驱动，迭代直到收敛）请参见 [自迭代分子优化报告示例](docs/evolution-report-example.md)。
 
 ---
 
@@ -105,6 +105,7 @@ L1 分子质量 / L2 结合亲和力 / L3 ADMET 安全性 / L4 综合表征 完�
 | **🔗 思维链提取** | 从论文中提取药物设计推理链（问题 → 推理 → 答案） |
 | **🧬 PDB 结构搜索** | RCSB GraphQL API，自动获取靶点蛋白序列 + 结合位点关键残基 |
 | **🎯 有理有据设计** | 基于 SAR 规则 + 思维链 + 靶点 3D 结构 + 代表化合物综合设计新分子 |
+| **🧬 ODesign DDPO 微调** | 3D 扩散模型生成分子，经 DDPO 强化学习微调（Vina 对接为奖励，对接分数提升 5%-10%） |
 | **🏆 四层漏斗打分** | RDKit + DeepPurpose + DeepChem + UniMol 多模型互补评估 |
 | **🧠 双层记忆** | 会话内 AsyncSqliteSaver 检查点 + 跨会话 ProfileStore 用户画像，服务重启不丢失 |
 | **🧬 自迭代分子优化** | evolution_step 多代闭环:生成->四层漏斗打分->因果推理->假设驱动,迭代直到收敛,每代显式推理 |
@@ -182,7 +183,7 @@ Agent 严格按以下顺序执行，每步等待上一步完成：
 | 层级 | 名称 | 方法 | 权重 | 内容 |
 |------|------|------|------|------|
 | **L1** | 分子质量 | RDKit | 0.20 | QED + SA 合成可及性 + Lipinski + MW/logP/TPSA/HBD/HBA + Tanimoto 多样性 |
-| **L2** | 结合亲和力 | **DeepPurpose** | 0.50 | BindingDB 92 万训练样本 CNN-CNN 模型，输入 SMILES + 蛋白序列预测结合强度 |
+| **L2** | 结合亲和力 | **DeepPurpose / Vina 对接** | 0.50 | DeepPurpose: BindingDB 92 万训练样本 CNN-CNN 模型；Vina: 使用 ODesign 3D 坐标进行真实分子对接，归一化 docking score |
 | **L3** | ADMET 安全性 | **DeepChem** + RDKit | 0.20 | Tox21 / BBBP / ClinTox / SIDER 4 个模型 + 40+ 毒性 SMARTS 规则 |
 | **L4** | 综合表征 | **UniMol** | 0.10 | UniMol 预训练分子模型的药物相似度 |
 
@@ -518,7 +519,7 @@ Agent 输出的深度研究报告包含 9 节：
 ## 技术栈
 
 - **后端**：FastAPI · LangGraph · LangChain · DeepSeek API · 本地 Qwen2.5-7B DPO（transformers + bitsandbytes）· SQLite (FTS5)
-- **化学/生信**：RDKit · DeepPurpose · DeepChem · UniMol · pymupdf
+- **化学/生信**：RDKit · DeepPurpose · DeepChem · UniMol · pymupdf · ODesign（3D 扩散模型 + DDPO 强化学习微调）· AutoDock Vina（分子对接）
 - **数据源**：PubMed E-utilities · PubMed Central PDF · RCSB PDB GraphQL
 - **前端**：原生 HTML/CSS/JS · Cytoscape.js · Server-Sent Events
 

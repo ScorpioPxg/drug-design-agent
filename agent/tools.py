@@ -2,10 +2,11 @@
 
 import json
 import logging
+import os
 from pathlib import Path
 from langchain_core.tools import tool
 
-from config import LLM_CONFIG
+from config import LLM_CONFIG, USE_ODESIGN, ODESIGN_CONFIG
 
 logger = logging.getLogger("drug_pipeline")
 logger.setLevel(logging.DEBUG)
@@ -859,6 +860,8 @@ def design_molecules(
     design_strategies: str = "",
     target_sequence: str = "",
     binding_site: str = "",
+    pdb_id: str = "",
+    ligand_code: str = "",
 ) -> str:
     """
     基于已分析的论文、SAR 规则和靶点结构，有理有据地设计新的药物分子。
@@ -871,6 +874,8 @@ def design_molecules(
         design_strategies: 药物设计策略（从 extract_cot 提取的思维链总结）
         target_sequence: 靶点蛋白序列（**从 search_pdb 取出**，用于结构层面设计理由）
         binding_site: 关键活性位点残基（**从 search_pdb 取出**，用于指导基团朝向/氢键设计）
+        pdb_id: 靶标 PDB ID（**从 search_pdb 的 best_pdb_id 取出**，启用 ODesign 3D 生成）
+        ligand_code: PDB 配体三字母码（如 "ZMR"，用于提取 hotspot；空则自动取所有 HETATM）
 
     Returns:
         JSON，含设计出来的分子列表，每个含 SMILES、设计理由、预期活性区间
@@ -939,40 +944,75 @@ def design_molecules(
 {"molecules": [{"smiles": "...", "design_reason": "...", "expected_ic50_range": "..."}]}
 """
 
-    llm = ChatOpenAI(
-        model="deepseek-v4-flash",
-        api_key=LLM_CONFIG["api_key"],
-        base_url="https://api.deepseek.com",
-        temperature=0.3,
-        timeout=120,
-    )
+    # 自动获取 pdb_id（agent 可能没传，用 target 调 search_pdb 拿 best_pdb_id）
+    if USE_ODESIGN and not pdb_id:
+        try:
+            _pdb_result = search_pdb.invoke({"target_name": target})
+            pdb_id = json.loads(_pdb_result).get("best_pdb_id", "")
+            if pdb_id:
+                logger.info(f"[design_molecules] 自动获取 pdb_id={pdb_id}")
+        except Exception as e:
+            logger.warning(f"[design_molecules] 自动获取 pdb_id 失败: {e}")
 
-    try:
-        resp = llm.invoke(prompt)
-        content = resp.content.strip()
-        if "```" in content:
-            import re
-            match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
-            if match:
-                content = match.group(1)
-        result = json.loads(content)
-        molecules = result.get("molecules", [])
+    molecules = []
+    # 优先用 ODesign 3D 生成（需要 pdb_id）
+    if USE_ODESIGN and pdb_id:
+        try:
+            from designer.odesign_adapter import generate_molecules as odesign_gen
+            mols = odesign_gen(
+                target=target,
+                pdb_id=pdb_id,
+                ligand_code=ligand_code or ODESIGN_CONFIG.get("ligand_code") or None,
+                modality=ODESIGN_CONFIG.get("modality", "ligand"),
+                binder_len=ODESIGN_CONFIG.get("binder_len", 25),
+                num_molecules=ODESIGN_CONFIG.get("num_molecules", 8),
+            )
+            molecules = [
+                {"smiles": m["smiles"], "design_reason": m.get("design_reason", ""),
+                 "expected_ic50_range": m.get("expected_ic50_range", "")}
+                for m in mols
+            ]
+            logger.info(f"[design_molecules] ODesign 生成 {len(molecules)} 个分子")
+        except Exception as e:
+            logger.error(f"[design_molecules] ODesign 失败，回退 LLM: {e}")
+            molecules = []
 
-        basis_parts = [f"{len(sar_rules)} 条SAR规则", f"{len(base_mols)} 个代表化合物"]
-        if target_sequence:
-            basis_parts.append("靶点结构信息")
-        design_basis = "基于 " + " + ".join(basis_parts)
+    # 回退 / 未启用 ODesign：走原 LLM 生成
+    if not molecules:
+        llm = ChatOpenAI(
+            model="deepseek-v4-flash",
+            api_key=LLM_CONFIG["api_key"],
+            base_url="https://api.deepseek.com",
+            temperature=0.3,
+            timeout=120,
+        )
+        try:
+            resp = llm.invoke(prompt)
+            content = resp.content.strip()
+            if "```" in content:
+                import re
+                match = re.search(r'```(?:json)?\s*([\s\S]*?)\s*```', content)
+                if match:
+                    content = match.group(1)
+            result = json.loads(content)
+            molecules = result.get("molecules", [])
+            logger.info(f"[design_molecules] LLM 设计了 {len(molecules)} 个新分子")
+        except Exception as e:
+            logger.error(f"[design_molecules] LLM 设计失败: {e}")
+            return json.dumps({"target": target, "error": str(e), "molecules": []}, ensure_ascii=False)
 
-        logger.info(f"[design_molecules] 设计了 {len(molecules)} 个新分子")
-        return json.dumps({
-            "target": target,
-            "molecules": molecules,
-            "design_basis": design_basis,
-        }, ensure_ascii=False)
+    basis_parts = [f"{len(sar_rules)} 条SAR规则", f"{len(base_mols)} 个代表化合物"]
+    if target_sequence:
+        basis_parts.append("靶点结构信息")
+    if USE_ODESIGN and pdb_id:
+        basis_parts.append("ODesign 3D 生成")
+    design_basis = "基于 " + " + ".join(basis_parts)
 
-    except Exception as e:
-        logger.error(f"[design_molecules] 设计失败: {e}")
-        return json.dumps({"target": target, "error": str(e), "molecules": []}, ensure_ascii=False)
+    return json.dumps({
+        "target": target,
+        "molecules": molecules,
+        "design_basis": design_basis,
+    }, ensure_ascii=False)
 
 
 # ===================== 进化优化(自治闭环,单代步骤)=====================
@@ -990,11 +1030,15 @@ async def evolution_step(
     sar_rules_json: str = "",
     base_smiles: str = "",
     binding_site: str = "",
-    smiles_per_gen: int = 6,
+    smiles_per_gen: int = 2,
     patience: int = 3,
     max_generations: int = 10,
+    pdb_id: str = "",
+    hotspot_residues: str = "",
+    binder_len: int = 0,
+    use_partial_diff: bool = False,
 ) -> str:
-    """进化优化的单代步骤:生成分子 -> 四层漏斗打分 -> 因果推理 -> 提出下代假设。
+    """进化优化的单代步骤:生成分子 -> 四层漏斗打分 -> 因果推理 -> 提出下代参数。
 
     多代进化由 agent 循环调用此工具实现:
     1. 第 1 代:generation=1,best_smiles/best_score/experience/no_improve/hypothesis 留空
@@ -1043,6 +1087,16 @@ async def evolution_step(
             pass
     base_mols = [s.strip() for s in base_smiles.split(",") if s.strip()] if base_smiles else []
 
+    # 自动获取 pdb_id（agent 可能没传，用 target 调 search_pdb 拿 best_pdb_id）
+    if USE_ODESIGN and not pdb_id:
+        try:
+            _pdb_result = search_pdb.invoke({"target_name": target})
+            pdb_id = json.loads(_pdb_result).get("best_pdb_id", "")
+            if pdb_id:
+                logger.info(f"[evolution_step] gen={generation} 自动获取 pdb_id={pdb_id}")
+        except Exception as e:
+            logger.warning(f"[evolution_step] 自动获取 pdb_id 失败: {e}")
+
     # 工具内 LLM(沿用 design_molecules 模式,与 agent backend 解耦)
     def _llm():
         return ChatOpenAI(
@@ -1080,6 +1134,35 @@ async def evolution_step(
         return p
 
     def _gen(experience, best_ever_smiles, best_ever_score, hypothesis, gen):
+        # 优先 ODesign 3D 生成（需要 pdb_id；有 best 时走 partial_diff 迭代优化）
+        if USE_ODESIGN and pdb_id:
+            try:
+                from designer.odesign_adapter import generate_molecules as odesign_gen
+                # 解析 LLM 调的 hotspot（"117,118,152" -> list），空则自动提取
+                hs_list = [int(x) for x in hotspot_residues.split(",") if x.strip().isdigit()] if hotspot_residues else None
+                bl = binder_len if binder_len > 0 else ODESIGN_CONFIG.get("binder_len", 25)
+                mols = odesign_gen(
+                    target=target,
+                    pdb_id=pdb_id,
+                    ligand_code=ODESIGN_CONFIG.get("ligand_code") or None,
+                    hotspot_residues=hs_list,
+                    modality=ODESIGN_CONFIG.get("modality", "ligand"),
+                    binder_len=bl,
+                    num_molecules=ODESIGN_CONFIG.get("num_molecules", 2),
+                    context={"best_smiles": best_ever_smiles, "generation": gen,
+                             "hypothesis": hypothesis, "experience": experience,
+                             "force_partial": use_partial_diff},
+                )
+                smiles = [item["smiles"] for item in mols if item.get("smiles")]
+                actual_hotspot = mols[0].get("hotspot_residues", "") if mols else hotspot_residues
+                cif_paths = {f"M{i+1}": item.get("cif_path") for i, item in enumerate(mols) if item.get("smiles")}
+                print(f"[evolution_step] gen={gen} mols_count={len(mols)} keys={list(mols[0].keys()) if mols else 'NA'} actual_hotspot={actual_hotspot[:80]!r}", flush=True)
+                if smiles:
+                    return smiles, actual_hotspot, cif_paths
+                logger.warning(f"[evolution_step] ODesign gen={gen} 返回空，回退 LLM")
+            except Exception as e:
+                logger.error(f"[evolution_step] ODesign 失败，回退 LLM: {e}")
+        # 回退 / 未启用：原 LLM 生成
         resp = _llm().invoke(_gen_prompt(experience, best_ever_smiles, best_ever_score, hypothesis, gen))
         content = resp.content.strip()
         if "```" in content:
@@ -1088,7 +1171,7 @@ async def evolution_step(
             if m:
                 content = m.group(1)
         data = json.loads(content)
-        return [m["smiles"] for m in data.get("molecules", []) if m.get("smiles")]
+        return [m["smiles"] for m in data.get("molecules", []) if m.get("smiles")], hotspot_residues, {}
 
     def _reason_prompt(gen_best, gen_worst, hypothesis, improved):
         h_text = f"【上代假设】{hypothesis}" if hypothesis else "【上代假设】(无,首代)"
@@ -1112,23 +1195,43 @@ async def evolution_step(
         resp = _llm().invoke(_reason_prompt(gen_best, gen_worst, hypothesis, improved))
         return resp.content.strip()
 
-    def _hypothesize_prompt(gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score):
-        return f"""你是药物设计假设生成专家。基于本轮因果分析,提出下一代要验证的具体假设,并更新累积经验。
+    def _hypothesize_prompt(gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score, cur_hotspot, cur_binder_len):
+        return f"""你是药物设计参数调度专家。基于本轮因果分析,提出下一代 ODesign 生成参数。
 
 【因果分析】{reason}
 【累积经验】{experience or '(无)'}
 【历史最优】SMILES: {best_smiles}  final_score: {best_score:.4f}
 【本轮最优】SMILES: {gen_best.get('smiles', '')}  final_score: {gen_best.get('final_score', 0):.4f}
-【本轮是否提升】{'是' if improved else '否(需反思上代假设,调整方向)'}
+  L1(质量)={gen_best.get('layer1_score', 0):.3f}  L2(结合)={gen_best.get('docking_normalized', 0):.3f}  L3(ADMET)={gen_best.get('admet_score', 0):.3f}
+【本轮最差】SMILES: {gen_worst.get('smiles', '')}  final_score: {gen_worst.get('final_score', 0):.4f}
+【本轮是否提升】{'是' if improved else '否(必须换方向!)'}
 【上代假设】{hypothesis or '(无)'}
+【当前参数】hotspot={cur_hotspot or '(自动)'}, binder_len={cur_binder_len}
+
+**调参原则(重要!):**
+1. **大胆调参,不要保守!** binder_len 每次至少调 ±3(如 25->22 或 25->28),不要只调 ±1
+2. **未提升必须换 hotspot!** 本轮未提升时,hotspot_action 禁止选"keep",必须换("auto"或具体残基)
+3. **L2(结合)低** -> 换 hotspot(换口袋位点),让分子结合不同位置
+4. **L3(ADMET)低** -> 大幅调 binder_len(改分子大小,20-30)
+5. **有提升** -> 可微调 binder_len(±2),hotspot 可 keep
+6. **hotspot 换法**: "auto"(自动提取不同口袋) 或 具体残基编号(如"118,152,224")
+7. **根据历史 hotspot 调参(重要!)**: 看【累积经验】里的[历史hotspot]记录:
+   - 历史 best 用的 hotspot 多少残基？下代选类似大小的子集
+   - 如历史 best=0.74 用 124 残基 -> 下代选 100-150 残基(从当前 hotspot 里选)
+   - **不要盲目选 auto!** 根据历史 best 的 hotspot 大小,从当前 hotspot 里选具体残基
+   - 选法: 从当前 hotspot 里选带电/极性残基(ARG,ASP,GLU,HIS,ASN,GLN,SER,THR),或选前 N 个
 
 请输出 JSON:
-- next_hypothesis: 下代要验证的具体假设(在哪个分子基础上做什么修饰、预期提升哪个层级、依据哪条因果/经验),一段话,不超过 150 字。无提升时应反思并换方向。
-- experience: 更新后的累积经验(把本轮新规律并入已有经验,保留有效、去掉冗余,不超过 600 字)。
-输出格式: {{"next_hypothesis": "...", "experience": "..."}}"""
+- next_hypothesis: 下代假设(不超过 150 字,说明为什么这样调参)
+- experience: 更新后的累积经验(不超过 600 字)
+- next_params: 下一代 ODesign 参数
+  - hotspot_action: "keep"(仅提升时) / "auto"(自动换口袋) / 具体残基如"118,152,224"
+  - binder_len: 下代 binder 长度(20-30,大幅调)
+  - partial_diff: true/false
+输出格式: {{"next_hypothesis": "...", "experience": "...", "next_params": {{"hotspot_action": "auto", "binder_len": 22, "partial_diff": true}}}}"""
 
-    def _hypothesize(gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score):
-        resp = _llm().invoke(_hypothesize_prompt(gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score))
+    def _hypothesize(gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score, cur_hotspot, cur_binder_len):
+        resp = _llm().invoke(_hypothesize_prompt(gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score, cur_hotspot, cur_binder_len))
         content = resp.content.strip()
         if "```" in content:
             import re
@@ -1138,14 +1241,19 @@ async def evolution_step(
         try:
             data = json.loads(content)
             nh = data.get("next_hypothesis", "").strip()
-            exp = data.get("experience", "").strip()[-800:]
-            return nh, (exp or experience)
+            exp = data.get("experience", "").strip()
+            nparams = data.get("next_params", {}) or {}
+            # 把当前 hotspot + best 加到 experience（供下一代参考历史 hotspot）
+            hs_count = len(cur_hotspot.split(",")) if cur_hotspot else 0
+            history = f"\n[历史hotspot] {cur_hotspot[:80]}... ({hs_count}残基) best={best_score:.4f}"
+            exp = (exp or experience) + history
+            return nh, exp[-800:], nparams
         except Exception:
-            return "", (experience or "")
+            return "", (experience or ""), {}
 
     try:
         # 1. CoT 生成(注入累积经验 + 历史最优 + 上代假设)
-        smiles = await asyncio.to_thread(_gen, experience, best_smiles, best_score, hypothesis, generation)
+        smiles, actual_hotspot, cif_paths = await asyncio.to_thread(_gen, experience, best_smiles, best_score, hypothesis, generation)
         if not smiles:
             logger.warning(f"[evolution_step] gen{generation} 未生成有效分子,用种子兜底")
             smiles = list(base_mols)
@@ -1153,7 +1261,19 @@ async def evolution_step(
                 return json.dumps({"error": "未生成有效分子", "should_continue": False,
                                    "generation": generation}, ensure_ascii=False)
         # 2. 外部验证(四层漏斗,已按 final_score 降序)
-        results = await asyncio.to_thread(rank_molecules_advanced, smiles, target, target_sequence)
+        # 如果有 pdb_id，用 Vina 对接（L2）；否则用 DeepPurpose
+        vina_pdb = None
+        vina_hs = None
+        if USE_ODESIGN and pdb_id:
+            try:
+                from designer.odesign_adapter import download_pdb, ODESIGN_DATA_DIR
+                vina_pdb = os.path.join(ODESIGN_DATA_DIR, f"{pdb_id}.pdb")
+                if not os.path.exists(vina_pdb):
+                    vina_pdb = download_pdb(pdb_id, ODESIGN_DATA_DIR)
+                vina_hs = [int(x) for x in hotspot_residues.split(",") if x.strip().isdigit()] if hotspot_residues else None
+            except Exception as e:
+                logger.warning(f"[evolution_step] Vina PDB 准备失败，用 DeepPurpose: {e}")
+        results = await asyncio.to_thread(rank_molecules_advanced, smiles, target, target_sequence, vina_pdb, vina_hs, cif_paths)
         if not results:
             return json.dumps({"error": "打分失败", "should_continue": False,
                                "generation": generation}, ensure_ascii=False)
@@ -1172,19 +1292,34 @@ async def evolution_step(
         # 4. 因果推理:分析 best/worst 结构-活性因果 + 检验上代假设
         reason = await asyncio.to_thread(_reason, gen_best, gen_worst, hypothesis, improved)
         # 5. 假设生成 + 经验更新:提出下代假设,合并经验
-        next_hypothesis, experience = await asyncio.to_thread(
-            _hypothesize, gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score)
+        next_hypothesis, experience, next_params = await asyncio.to_thread(
+            _hypothesize, gen_best, gen_worst, reason, experience, hypothesis, improved, best_smiles, best_score, actual_hotspot, binder_len or ODESIGN_CONFIG.get("binder_len", 25))
         should_continue = no_improve < patience and generation < max_generations
+        # 解析下代参数（LLM 调度）
+        next_hs = next_params.get("hotspot_action", "keep")
+        next_bl = next_params.get("binder_len", binder_len or ODESIGN_CONFIG.get("binder_len", 25))
+        next_pd = next_params.get("partial_diff", False)
+        next_hotspot_str = hotspot_residues if next_hs == "keep" else ("" if str(next_hs) == "auto" else str(next_hs))
         logger.info(f"[evolution_step] gen{generation} 本代best={cur_score:.4f} 历史best={best_score:.4f} "
-                    f"improved={improved} no_improve={no_improve}/{patience} continue={should_continue}")
+                    f"improved={improved} no_improve={no_improve}/{patience} continue={should_continue} "
+                    f"下代参数: hotspot={next_hotspot_str or '(自动)'}, binder_len={next_bl}, partial_diff={next_pd}")
+        if should_continue:
+            continue_hint = (f'继续调用下一代 evolution_step(generation={generation+1}, '
+                             f'best_smiles/best_score/experience/no_improve/hypothesis 用本代返回值, '
+                             f'hotspot_residues="{next_hotspot_str}", binder_len={next_bl}, '
+                             f'use_partial_diff={str(next_pd).lower()})')
+        else:
+            continue_hint = '已收敛/达上限,停止调用,向用户汇报最优分子。'
         summary = (f"第{generation}代:本代最优 final_score={cur_score:.4f},历史最优={best_score:.4f}"
                    f"({'提升' if improved else '未提升'}),连续无提升 {no_improve}/{patience}。\n"
                    f"【因果】{reason[:150]}\n"
-                   f"【下代假设】{next_hypothesis[:150]}"
-                   f"{'继续调用下一代 evolution_step(generation=' + str(generation+1) + ', best_smiles/best_score/experience/no_improve/hypothesis 用本代返回值)' if should_continue else '已收敛/达上限,停止调用,向用户汇报最优分子。'}")
+                   f"【下代参数】hotspot={next_hotspot_str or '(自动)'}, binder_len={next_bl}, partial_diff={next_pd}\n"
+                   f"【下代假设】{next_hypothesis[:150]}\n"
+                   f"{continue_hint}")
         return json.dumps({
             "generation": generation,
             "gen_best": gen_best,
+            "molecules": results,  # 所有打分结果（前端显示全部分子）
             "best_smiles": best_smiles,
             "best_score": best_score,
             "experience": experience,
@@ -1192,6 +1327,7 @@ async def evolution_step(
             "improved": improved,
             "hypothesis": hypothesis,
             "next_hypothesis": next_hypothesis,
+            "next_params": next_params,
             "reason": reason,
             "should_continue": should_continue,
             "summary": summary,

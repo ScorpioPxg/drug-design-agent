@@ -72,6 +72,17 @@ DESIGNER_CONFIG = {
 }
 
 # ──────────────────────────────────────────────────────
+# ODesign 分子生成配置（3D 结构生成，替代 LLM 出 SMILES）
+# ──────────────────────────────────────────────────────
+USE_ODESIGN = True   # True 用 ODesign 3D 生成，False 回退原 LLM 出 SMILES
+ODESIGN_CONFIG = {
+    "modality": "ligand",      # ligand / protein / protein_flex / na
+    "binder_len": 25,          # binder 长度（小分子原子数 / 蛋白残基数）
+    "num_molecules": 2,        # 生成个数
+    "ligand_code": "",         # PDB 配体三字母码（提取 hotspot 用，空则自动取所有 HETATM）
+}
+
+# ──────────────────────────────────────────────────────
 # 数据库路径
 # ──────────────────────────────────────────────────────
 DATABASE_PATH = str(ROOT_DIR / "data" / "db" / "kb.sqlite")

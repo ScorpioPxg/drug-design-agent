@@ -938,6 +938,19 @@ function _routeToolResult(toolName, resultSummary) {
       switchPanelTab('knowledge');
       break;
     }
+    case 'evolution_step': {
+      // 累积所有代的分子（gen1 清空，后续追加去重）
+      const evoMols = r.molecules || (r.gen_best ? [r.gen_best] : []);
+      if (evoMols.length) {
+        if (r.generation === 1 || !S.evoAllMols) S.evoAllMols = [];
+        const existing = new Set(S.evoAllMols.map(m => m.smiles));
+        evoMols.forEach(m => { if (m.smiles && !existing.has(m.smiles)) S.evoAllMols.push(m); });
+        S.evoAllMols.sort((a, b) => (b.final_score || 0) - (a.final_score || 0));
+        renderMolecules(S.evoAllMols);
+        switchPanelTab('molecules');
+      }
+      break;
+    }
     case 'generate_and_score':
     case 'score_molecules_advanced': {
       const mols = r.top_molecules || r.molecules || [];

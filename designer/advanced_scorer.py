@@ -43,15 +43,16 @@ def _import_scoring_module():
     return scoring
 
 
-def _get_scorer(target_name: str, target_sequence: str):
+def _get_scorer(target_name, target_sequence, vina_pdb_path=None, vina_hotspot=None):
     """获取（缓存）MoleculeScorer 实例"""
-    key = (target_name, target_sequence)
+    key = (target_name, target_sequence, vina_pdb_path)
     if key not in _scorer_cache:
         scoring = _import_scoring_module()
-        _scorer_cache[key] = scoring.MoleculeScorer(
-            deeppurpose_target=target_name,
-            deeppurpose_target_seq=target_sequence,
-        )
+        kwargs = dict(deeppurpose_target=target_name, deeppurpose_target_seq=target_sequence)
+        if vina_pdb_path:
+            kwargs["vina_pdb_path"] = vina_pdb_path
+            kwargs["vina_hotspot"] = vina_hotspot
+        _scorer_cache[key] = scoring.MoleculeScorer(**kwargs)
     return _scorer_cache[key]
 
 
@@ -94,6 +95,9 @@ def rank_molecules_advanced(
     smiles_list: List[str],
     target: str = "HIV-1_protease",
     target_sequence: Optional[str] = None,
+    vina_pdb_path: Optional[str] = None,
+    vina_hotspot: Optional[List[int]] = None,
+    cif_paths: Optional[dict] = None,
 ) -> List[Dict]:
     """对一组 SMILES 调用四层漏斗打分，返回按 final_score 降序排列的结果
 
@@ -101,16 +105,18 @@ def rank_molecules_advanced(
         smiles_list: SMILES 字符串列表
         target: 靶点名称
         target_sequence: 蛋白序列（激活 L2 DeepPurpose 预测）
+        vina_pdb_path: 靶标 PDB 路径（激活 L2 Vina 对接，优先于 DeepPurpose）
+        vina_hotspot: hotspot 残基编号列表（Vina 口袋计算用）
 
     Returns:
         排序后的结果列表，每项含 L1/L2/L3/UniMol/final_score/toxicity_flags 等
     """
-    if not target_sequence:
-        raise ValueError("缺少 target_sequence，无法激活 L2 DeepPurpose 预测")
+    if not target_sequence and not vina_pdb_path:
+        raise ValueError("缺少 target_sequence 或 vina_pdb_path，无法激活 L2")
 
-    scorer = _get_scorer(target, target_sequence)
+    scorer = _get_scorer(target, target_sequence or "", vina_pdb_path, vina_hotspot)
     molecules = [(f"M{i+1}", smi) for i, smi in enumerate(smiles_list)]
-    results = scorer.score_batch(molecules)
+    results = scorer.score_batch(molecules, cif_paths=cif_paths)
     return [_serialize_row(r) for r in results]
 
 
